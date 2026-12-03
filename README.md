@@ -21,8 +21,8 @@ From a source checkout, use `uv run --python 3.12 keypoint-draft`. Add `--no-bro
 1. Click **Open folder** and select the directory containing your still images in your Mac, Windows, or Linux system folder chooser. **Browse…** lets you select another folder. On Linux, the editor uses Zenity or KDialog when available. The in-app chooser also works on systems without a desktop dialog. You can always paste a path and press Enter. Use one named target per frame, for example the white mouse in a cage with two mice. Supply single-frame images saved in their display orientation. Subfolders can contain images with the same filename.
 2. Describe the target and give annotation instructions such as “Use the animal’s own left and right.” Enter one keypoint per line. A definition after a colon can distinguish sites such as `left_ear: center of the anatomical left ear base`.
 3. Choose a provider, a vision-capable model ID and a reasoning effort, or keep the provider default. Enter an API key in the masked field or set the provider’s environment variable before launching.
-4. Choose **Try one image** to inspect the overlay and refine the instructions. **Annotate folder** reuses completed requests with matching settings. Running a live annotation sends the selected image and prompt to the chosen provider and uses your API account.
-5. In **Review**, drag a point, select a landmark and click to place it, or choose **Mark invisible**. Zoom in for precision. Use the arrow keys to move between frames and A to accept and advance. The missing-point filter helps you find frames that need attention.
+4. Choose **Start annotation** to open the editor locally. Place landmarks by hand or click **Run model** on the displayed frame. Only that button can send an image and prompt to your chosen provider. Opening a folder, advancing, accepting, and exporting do not call a model. Repeating a run with matching settings reuses its result.
+5. In **Annotation**, drag a point, select a landmark and click to place it, or choose **Mark invisible**. Zoom in for precision. Use the arrow keys to move between frames and A to accept and advance. The missing-point filter helps you find frames that need attention.
 6. In **Export**, choose all annotated frames or reviewed frames only. The displayed count is the number of frames that will be written. Choose SLEAP or DeepLabCut and use the resulting local path to open your labels.
 
 | Provider | Environment variable |
@@ -32,7 +32,7 @@ From a source checkout, use `uv run --python 3.12 keypoint-draft`. Add `--no-bro
 | Anthropic Claude | `ANTHROPIC_API_KEY` |
 | OpenRouter | `OPENROUTER_API_KEY` |
 
-The editor runs on the loopback interface. A key entered in the browser is held in memory for the local session. Project data and exports are stored beside the input folder under `<folder>.keypoint-draft/`. Reopen the same image folder to resume your project. Human corrections and model predictions are saved separately.
+The editor runs on the loopback interface. A key entered in the browser is held in memory for the local session. Project data and exports are stored beside the input folder under `<folder>.keypoint-draft/`. Reopen the same image folder to resume your project. Human corrections and model predictions are saved separately for each target. Switching models keeps existing annotations available for review and export.
 
 ## Export compatibility
 

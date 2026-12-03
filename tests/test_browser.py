@@ -197,6 +197,47 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(len(picker_requests), 2)
         self.assertEqual(self.errors, [])
 
+    def test_start_and_navigate_offline_then_run_only_the_displayed_frame(self):
+        from PIL import Image
+        from playwright.sync_api import expect
+
+        # Extra images start blank in the offline demo, exactly like a new user folder.
+        images = self.demo_dir / "frames"
+        images.mkdir(parents=True)
+        for name in ("a.png", "b.png"):
+            Image.new("RGB", (80, 60)).save(images / name)
+        requests = []
+        self.page.on("request", lambda req: requests.append(req.post_data_json) if req.url.endswith("/api/run") else None)
+        self.open_demo()
+        page = self.page
+        page.get_by_role("button", name="Setup", exact=True).click()
+        page.locator("#prompt").fill("Find the mouse nose and tail in the current image.")
+        page.get_by_role("button", name="Start annotation").click()
+        expect(page.get_by_role("heading", name="Annotate keypoints")).to_be_visible()
+        project = self.project()
+        first, second = project["frames"][:2]
+        self.assertEqual([first["name"], second["name"]], ["a.png", "b.png"])
+        page.locator("#frames").select_option(str(second["id"]))
+        expect(page.locator("#stage")).to_have_attribute("aria-label", "Editable landmarks on b.png")
+        expect(page.get_by_role("button", name="Run model")).to_be_enabled()
+        self.wait_for_save(lambda: page.mouse.click(*self.screen_point(30, 20)))
+        expect(page.get_by_role("button", name="Change model")).to_be_enabled()
+        page.get_by_role("button", name="Change model").click()
+        expect(page.locator("#settings")).to_be_visible()
+        page.get_by_role("button", name="Start annotation").click()
+        expect(page.locator("#frames")).to_have_value(str(second["id"]))
+        self.assertEqual(requests, [])
+        self.assertFalse(self.project()["frames"][0]["annotated"])
+        page.get_by_role("button", name="Run model").click()
+        expect(page.locator("#model-hint")).to_contain_text("already has results")
+        self.assertEqual(requests, [{"project_id": project["id"], "config_id": project["config_id"], "frame_id": second["id"]}])
+        frame = page.request.get(self.base_url + f"/api/frame/{second['id']}", params={"project_id": project["id"]}).json()
+        self.assertAlmostEqual(frame["points"]["nose"]["x"], 30, delta=1)
+        self.assertAlmostEqual(frame["points"]["nose"]["y"], 20, delta=1)
+        self.assertTrue(frame["model_current"])
+        self.assertFalse(self.project()["frames"][0]["annotated"])
+        self.assertEqual(self.errors, [])
+
     def test_review_reopen_and_export(self):
         import numpy as np
         import pandas as pd

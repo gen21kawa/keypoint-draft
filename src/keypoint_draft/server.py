@@ -189,26 +189,24 @@ def create_app(*, demo_dir=None):
         with lock:
             return jsonify(selected(data.get("project_id")).edit(frame_id, data))
 
-    def worker(active, config, ids, key):
+    def worker(active, config, frame_id, key):
         try:
-            engine = Annotator(provider=config["provider"], model=config["model"], reasoning_effort=config["effort"],
-                               api_key=key, cache_dir=active.directory / "cache")
-            definitions = {p["name"]: p["definition"] for p in config["keypoints"]}
             recipe = signature(config)
-            for frame_id in ids:
-                with lock:
-                    job["frame_id"] = frame_id
-                with active.transaction() as db:
-                    if signature(active.config(db)) != recipe:
-                        raise Conflict("The project settings changed in another editor. Start a new run.")
-                    row = active.row(db, frame_id)
-                    path = active.source(row)
-                if row["recipe"] != recipe:
-                    labels = engine.annotate([path], animal=config["target"], keypoints=definitions,
-                                             instructions=config["prompt"], image_root=active.root)
-                    active.submit(frame_id, labels.records[0], config)
-                with lock:
-                    job["done"] += 1
+            with active.transaction() as db:
+                if signature(active.config(db)) != recipe:
+                    raise Conflict("The settings changed in another editor. Select the model again.")
+                row = active.row(db, frame_id)
+                path = active.source(row)
+                cached = active.model_current(db, row, config)
+            if not cached:
+                engine = Annotator(provider=config["provider"], model=config["model"], reasoning_effort=config["effort"],
+                                   api_key=key, cache_dir=active.directory / "cache")
+                definitions = {p["name"]: p["definition"] for p in config["keypoints"]}
+                labels = engine.annotate([path], animal=config["target"], keypoints=definitions,
+                                         instructions=config["prompt"], image_root=active.root)
+                active.submit(frame_id, labels.records[0], config)
+            with lock:
+                job["done"] = 1
         except Exception as error:
             # Worker failures are returned to the initiating editor without logging request payloads.
             message = str(error) or type(error).__name__
@@ -226,21 +224,16 @@ def create_app(*, demo_dir=None):
         with lock:
             idle()
             active = selected(data.get("project_id"))
-            snapshot = active.state()
-            if data.get("config_id", snapshot["config_id"]) != snapshot["config_id"]:
-                raise Conflict("The annotation settings changed. Reload them before starting a run.")
-            ids = [f["id"] for f in snapshot["frames"]]
-            mode = data.get("mode")
-            if mode == "one":
-                frame_id = data.get("frame_id", ids[0])
-                if type(frame_id) is not int or frame_id not in ids:
-                    raise ValueError("Select an image from this project.")
-                ids = [frame_id]
-            elif mode != "all":
-                raise ValueError("Choose one image or the whole folder.")
-            config = snapshot["config"]
-            job.update(running=True, total=len(ids), done=0, error=None, frame_id=ids[0], mode=mode)
-            Thread(target=worker, args=(active, config, ids, keys.get(config["provider"])),
+            frame_id = data.get("frame_id")
+            if type(frame_id) is not int or data.get("mode", "one") != "one":
+                raise ValueError("Run model requires one selected frame.")
+            with active.transaction() as db:
+                active.source(active.row(db, frame_id))
+                config = active.config(db)
+                if data.get("config_id") != signature(config):
+                    raise Conflict("The annotation settings changed. Reload them before running the model.")
+            job.update(running=True, total=1, done=0, error=None, frame_id=frame_id, mode="one")
+            Thread(target=worker, args=(active, config, frame_id, keys.get(config["provider"])),
                    name="keypoint-draft-annotation", daemon=True).start()
             return jsonify(state())
 

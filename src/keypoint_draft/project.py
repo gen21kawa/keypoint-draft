@@ -84,6 +84,14 @@ def _read_size(path):
         return image.size
 
 
+def model_recipe(config):
+    return signature(config)
+
+
+def point_names(config):
+    return [point["name"] for point in config["keypoints"]]
+
+
 class Project:
     def __init__(self, image_dir, *, demo=False, initial_config=None):
         if not isinstance(image_dir, (str, Path)) or not str(image_dir).strip():
@@ -106,6 +114,15 @@ class Project:
             db.execute("INSERT OR IGNORE INTO settings VALUES (1, ?)", (_dump(initial_config or default_config()),))
             db.execute("""CREATE TABLE IF NOT EXISTS corrections (frame_id INTEGER, target TEXT, edits TEXT NOT NULL,
                           PRIMARY KEY(frame_id, target))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS frame_labels (
+                frame_id INTEGER, target TEXT, draft TEXT, recipe TEXT, annotated INTEGER DEFAULT 0,
+                attention INTEGER DEFAULT 0, reviewed_names TEXT, PRIMARY KEY (frame_id, target))""")
+            if db.execute("PRAGMA user_version").fetchone()[0] == 0:
+                config = self.config(db)
+                self._restore_legacy(db, config)
+                db.execute("INSERT OR IGNORE INTO frame_labels (frame_id, target) SELECT frame_id, target FROM corrections")
+                self._refresh_summaries(db, config)
+                db.execute("PRAGMA user_version=1")
             db.execute("UPDATE frames SET active = 0")
             for path in paths:
                 name, stamp = path.relative_to(self.root).as_posix(), _stamp(path)
@@ -138,21 +155,36 @@ class Project:
                 raise Conflict("Settings changed in another editor. Reload them before saving.")
             if config != current:
                 db.execute("UPDATE settings SET config = ?", (_dump(config),))
-                db.execute("UPDATE frames SET reviewed = 0, revision = revision + 1")
+                db.execute("UPDATE frames SET revision = revision + 1")
+                self._restore_legacy(db, config)
+                if config["target"] != current["target"] or point_names(config) != point_names(current):
+                    self._refresh_summaries(db, config)
         return config
+
+    def _restore_legacy(self, db, config):
+        # Older projects saved one draft per image. Only a matching recipe proves its target.
+        names = _dump(sorted(point_names(config)))
+        db.execute("""INSERT INTO frame_labels (frame_id,target,draft,recipe,annotated,attention,reviewed_names)
+                      SELECT id, ?, draft, recipe, 1, attention, CASE WHEN reviewed THEN ? END
+                      FROM frames WHERE draft IS NOT NULL AND recipe=?
+                      ON CONFLICT(frame_id,target) DO UPDATE SET draft=excluded.draft,
+                      recipe=excluded.recipe, annotated=1, attention=excluded.attention
+                      WHERE frame_labels.draft IS NULL""", (config["target"], names, model_recipe(config)))
 
     def state(self):
         with self.transaction() as db:
             config = self.config(db)
-            recipe = signature(config)
             frames = []
-            for row in db.execute("SELECT id, name, recipe, reviewed, attention FROM frames WHERE active ORDER BY name"):
-                annotated = row["recipe"] == recipe
+            names = _dump(sorted(point_names(config)))
+            for row in db.execute("""SELECT f.id, f.name, l.annotated, l.reviewed_names, l.attention
+                                     FROM frames f LEFT JOIN frame_labels l ON l.frame_id=f.id AND l.target=?
+                                     WHERE f.active ORDER BY f.name""", (config["target"],)):
+                annotated = bool(row["annotated"])
                 frames.append({"id": row["id"], "name": row["name"], "annotated": annotated,
-                               "reviewed": annotated and bool(row["reviewed"]),
+                               "reviewed": annotated and row["reviewed_names"] == names,
                                "needs_attention": annotated and bool(row["attention"])})
             return {"id": self.id, "image_dir": str(self.root), "project_dir": str(self.directory),
-                    "demo": self.demo, "config": config, "config_id": recipe, "frames": frames,
+                    "demo": self.demo, "config": config, "config_id": signature(config), "frames": frames,
                     "counts": {"all": sum(f["annotated"] for f in frames), "reviewed": sum(f["reviewed"] for f in frames)}}
 
     @staticmethod
@@ -169,28 +201,45 @@ class Project:
         return path
 
     @staticmethod
-    def _merge(record, edits):
-        points = record["instances"][0]["keypoints"]
-        points.update({name: point for name, point in edits.items() if name in points})
-        return any(not p["valid"] or p["x"] is None for p in points.values())
+    def _saved(db, frame_id, target):
+        return db.execute("SELECT * FROM frame_labels WHERE frame_id=? AND target=?", (frame_id, target)).fetchone()
 
     @staticmethod
     def _edits(db, frame_id, target):
         row = db.execute("SELECT edits FROM corrections WHERE frame_id=? AND target=?", (frame_id, target)).fetchone()
         return json.loads(row[0]) if row else {}
 
+    def model_current(self, db, row, config):
+        saved = self._saved(db, row["id"], config["target"])
+        return bool(saved and saved["recipe"] == model_recipe(config))
+
+    def _points(self, db, frame_id, config, saved):
+        draft = json.loads(saved["draft"]) if saved and saved["draft"] else None
+        known = draft["instances"][0]["keypoints"].copy() if draft else {}
+        known.update(self._edits(db, frame_id, config["target"]))
+        names = point_names(config)
+        points = {name: known[name] if name in known else empty_point("unannotated") for name in names}
+        return points, any(name in known for name in names)
+
+    def _update_summary(self, db, frame_id, config):
+        saved = self._saved(db, frame_id, config["target"])
+        points, annotated = self._points(db, frame_id, config, saved)
+        attention = any(not p["valid"] or p["x"] is None for p in points.values())
+        db.execute("UPDATE frame_labels SET annotated=?, attention=? WHERE frame_id=? AND target=?",
+                   (annotated, attention, frame_id, config["target"]))
+
+    def _refresh_summaries(self, db, config):
+        for row in db.execute("SELECT frame_id FROM frame_labels WHERE target=?", (config["target"],)):
+            self._update_summary(db, row["frame_id"], config)
+
     def _view(self, db, row, config):
         path = self.source(row)
         width, height = _read_size(path)
-        annotated = signature(config) == row["recipe"]
-        if annotated:
-            record = json.loads(row["draft"])
-            self._merge(record, self._edits(db, row["id"], config["target"]))
-            points = record["instances"][0]["keypoints"]
-        else:
-            points = {p["name"]: empty_point("unannotated") for p in config["keypoints"]}
+        saved = self._saved(db, row["id"], config["target"])
+        points, annotated = self._points(db, row["id"], config, saved)
         return {"id": row["id"], "name": row["name"], "width": width, "height": height,
-                "points": points, "reviewed": annotated and bool(row["reviewed"]), "annotated": annotated,
+                "points": points, "reviewed": bool(annotated and saved and saved["reviewed_names"] == _dump(sorted(points))),
+                "annotated": annotated, "model_current": bool(saved and saved["recipe"] == model_recipe(config)),
                 "revision": row["revision"], "image_url": f"/api/image/{row['id']}?project_id={self.id}"}
 
     def frame(self, frame_id):
@@ -199,31 +248,30 @@ class Project:
 
     def submit(self, frame_id, record, config):
         """Install a new provider draft while retaining the latest user corrections."""
-        recipe = signature(config)
         with self.transaction(write=True) as db:
             row = self.row(db, frame_id)
             path = self.source(row)
-            if signature(self.config(db)) != recipe:
-                raise Conflict("Annotation settings changed. Start a run with the current settings.")
-            if row["recipe"] == recipe:
+            if self.config(db) != config:
+                raise Conflict("Annotation settings changed. Run the model with the current settings.")
+            if self.model_current(db, row, config):
                 return
             if record["image"] != row["name"]:
                 raise ValueError("The model result belongs to another frame.")
             Labels([record], self.root)
-            draft = _dump(record)
             digest = record.get("metadata", {}).get("image_sha256") or _image_digest(path)
-            attention = self._merge(record, self._edits(db, frame_id, config["target"]))
-            db.execute("""UPDATE frames SET draft=?, recipe=?, digest=?, attention=?, reviewed=0, revision=revision+1
-                          WHERE id=?""", (draft, recipe, digest, attention, frame_id))
+            db.execute("""INSERT INTO frame_labels (frame_id,target,draft,recipe) VALUES (?,?,?,?)
+                          ON CONFLICT(frame_id,target) DO UPDATE SET draft=excluded.draft,
+                          recipe=excluded.recipe, reviewed_names=NULL""",
+                       (frame_id, config["target"], _dump(record), model_recipe(config)))
+            self._update_summary(db, frame_id, config)
+            db.execute("UPDATE frames SET digest=?, revision=revision+1 WHERE id=?", (digest, frame_id))
 
     def edit(self, frame_id, payload):
         with self.transaction(write=True) as db:
             row, config = self.row(db, frame_id), self.config(db)
-            self.source(row)
+            path = self.source(row)
             if type(payload.get("revision")) is not int or payload["revision"] != row["revision"]:
                 raise Conflict("The frame changed. Reload it before applying this edit.")
-            if row["recipe"] != signature(config):
-                raise Conflict("Annotate this frame using the current settings before reviewing it.")
             updated = payload.get("points", {})
             if not isinstance(updated, dict):
                 raise ValueError("Provide named point edits.")
@@ -231,36 +279,44 @@ class Project:
                 raise ValueError("Reviewed must be true or false.")
             if not updated and "reviewed" not in payload:
                 raise ValueError("Choose a point edit or review status.")
-            record = json.loads(row["draft"])
+            names = point_names(config)
             edits = self._edits(db, frame_id, config["target"])
-            names = record["instances"][0]["keypoints"]
             for name, point in updated.items():
                 if name not in names or not isinstance(point, dict) or not {"x", "y", "visibility"} <= point.keys():
                     raise ValueError("An edited point needs its keypoint name, coordinates, and visibility.")
                 edits[name] = {"x": point["x"], "y": point["y"], "visibility": point["visibility"], "valid": True}
-            attention = self._merge(record, edits)
-            Labels([record], self.root)
-            reviewed = payload.get("reviewed", bool(row["reviewed"]))
             if updated:
                 db.execute("INSERT OR REPLACE INTO corrections VALUES (?, ?, ?)", (frame_id, config["target"], _dump(edits)))
-            db.execute("UPDATE frames SET reviewed=?, attention=?, revision=revision+1 WHERE id=?",
-                       (reviewed, attention, frame_id))
+            db.execute("INSERT OR IGNORE INTO frame_labels (frame_id,target) VALUES (?,?)", (frame_id, config["target"]))
+            view = self._view(db, row, config)
+            Labels([self._record(view)], self.root)
+            if payload.get("reviewed") and not view["annotated"]:
+                raise ValueError("Place or mark a keypoint before accepting the frame.")
+            if "reviewed" in payload:
+                review = _dump(sorted(names)) if payload["reviewed"] else None
+                db.execute("UPDATE frame_labels SET reviewed_names=? WHERE frame_id=? AND target=?",
+                           (review, frame_id, config["target"]))
+            self._update_summary(db, frame_id, config)
+            digest = row["digest"] or _image_digest(path)
+            db.execute("UPDATE frames SET digest=?, revision=revision+1 WHERE id=?", (digest, frame_id))
             return self._view(db, self.row(db, frame_id), config)
+
+    @staticmethod
+    def _record(view):
+        return {"image": view["name"], "width": view["width"], "height": view["height"],
+                "instances": [{"id": "animal_1", "keypoints": view["points"]}]}
 
     def export(self, fmt, scope, expected_count=None):
         if scope not in ("all", "reviewed") or fmt not in ("sleap", "deeplabcut"):
             raise ValueError("Choose an export format and frame selection.")
         with self.transaction() as db:
             config = self.config(db)
-            recipe = signature(config)
             records = []
-            for row in db.execute("SELECT * FROM frames WHERE active AND recipe=? ORDER BY name", (recipe,)):
-                if scope == "reviewed" and not row["reviewed"]:
-                    continue
-                self.source(row)
-                record = json.loads(row["draft"])
-                self._merge(record, self._edits(db, row["id"], config["target"]))
-                records.append(record)
+            for row in db.execute("""SELECT f.* FROM frames f JOIN frame_labels l ON l.frame_id=f.id
+                                     WHERE f.active AND l.target=? AND l.annotated ORDER BY f.name""", (config["target"],)):
+                view = self._view(db, row, config)
+                if scope == "all" or view["reviewed"]:
+                    records.append(self._record(view))
             if expected_count is not None and (type(expected_count) is not int or expected_count != len(records)):
                 raise Conflict("The export frame count changed. Refresh the count and export again.")
         if not records:

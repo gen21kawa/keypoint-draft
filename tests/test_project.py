@@ -43,8 +43,8 @@ class ProjectTest(unittest.TestCase):
         self.assertEqual(resp.status_code, 200)
         return resp.get_json()
 
-    def run_job(self, project, mode):
-        self.post("/api/run", {"project_id": project["id"], "mode": mode})
+    def run_job(self, project, frame_id):
+        self.post("/api/run", {"project_id": project["id"], "config_id": project["config_id"], "frame_id": frame_id})
         for _ in range(500):
             state = self.client.get("/api/state").get_json()
             if not state["job"]["running"]:
@@ -84,18 +84,21 @@ class ProjectTest(unittest.TestCase):
         self.assertEqual(table.iloc[0][("keypoint_draft", "nose", "x")], 255)
         self.assertTrue(np.isnan(table.iloc[0][("keypoint_draft", "tail_tip", "y")]))
 
-    def test_trials_resume_and_new_prompt_preserves_edits(self):
+    def test_run_model_requires_a_single_selected_frame_and_keeps_edits(self):
         images = self.parent / "images"
         images.mkdir()
         for n in range(3):
             Image.new("RGB", (30, 10)).save(images / f"{n}.png")
         project = self.post("/api/open", {"image_dir": str(images)})["project"]
+        first, second, third = [f["id"] for f in project["frames"]]
         secret = "test-secret-credential"
         config = project["config"]
         self.post("/api/settings", {"project_id": project["id"], "config": config, "api_key": secret})
         calls = []
-        def predict(engine, paths, *, animal, keypoints, instructions, image_root):
+
+        def predict(engine, paths, *, animal, keypoints, instructions, image_root, **options):
             self.assertEqual(engine.api_key, secret)
+            self.assertEqual(len(paths), 1)
             calls.append((paths[0].name, instructions))
             if len(calls) == 2:
                 raise ProviderError("Simulated connection error")
@@ -104,31 +107,40 @@ class ProjectTest(unittest.TestCase):
                                 "instances": [{"id": "animal_1", "keypoints": points}]}])
 
         with patch("keypoint_draft.server.Annotator.annotate", predict):
-            self.assertEqual(self.run_job(project, "one")["project"]["counts"]["all"], 1)
-            frame = self.frame(project)
-            self.post("/api/frame/" + str(frame["id"]), {
+            base = {"project_id": project["id"], "config_id": project["config_id"]}
+            for invalid in ({"mode": "all"}, {"mode": "all", "frame_id": first}, {}, {"frame_id": True},
+                            {"frame_id": [first, second]}, {"frame_id": 999}):
+                self.assertEqual(self.client.post("/api/run", json={**base, **invalid}).status_code, 400)
+            self.assertEqual(self.client.post("/api/run", json={**base, "config_id": "stale", "frame_id": first}).status_code, 409)
+            frame = self.frame(project, second)
+            self.post(f"/api/frame/{second}", {
                 "project_id": project["id"], "revision": frame["revision"],
-                "points": {"nose": {"x": 29, "y": 9, "visibility": "visible"}}, "reviewed": True})
-            self.assertIn("connection error", self.run_job(project, "all")["job"]["error"])
-            self.assertEqual(self.run_job(project, "all")["project"]["counts"], {"all": 3, "reviewed": 1})
-            self.assertEqual([name for name, _ in calls], ["0.png", "1.png", "1.png", "2.png"])
+                "points": {"nose": {"x": 29, "y": 9, "visibility": "visible"}}})
+            self.assertEqual(calls, [])
+            self.assertIsNone(self.run_job(project, second)["job"]["error"])
+            self.assertEqual(self.frame(project, second)["points"]["nose"]["x"], 29)
+            self.assertFalse(self.frame(project, first)["annotated"])
+            self.assertIsNone(self.run_job(project, second)["job"]["error"])
+            self.assertIn("connection error", self.run_job(project, first)["job"]["error"])
+            self.assertFalse(self.frame(project, first)["annotated"])
+            self.assertFalse(self.frame(project, third)["annotated"])
+            self.assertIsNone(self.run_job(project, first)["job"]["error"])
+            self.assertEqual([name for name, _ in calls], ["1.png", "0.png", "0.png"])
             config["prompt"] += " Focus on the left mouse."
-            refreshed = self.post("/api/settings", {"project_id": project["id"], "config": config})["project"]
-            self.assertEqual(refreshed["counts"], {"all": 0, "reviewed": 0})
-            self.assertEqual(self.client.post("/api/run", json={
-                "project_id": project["id"], "config_id": project["config_id"], "mode": "all"}).status_code, 409)
-            self.assertIsNone(self.run_job(project, "one")["job"]["error"])
-            self.assertEqual(calls[-1], ("0.png", config["prompt"]))
-            self.assertEqual(self.frame(project)["points"]["nose"]["x"], 29)
+            updated = self.post("/api/settings", {"project_id": project["id"], "config": config})["project"]
+            self.assertEqual(self.client.post("/api/run", json={**base, "frame_id": second}).status_code, 409)
+            self.assertIsNone(self.run_job(updated, second)["job"]["error"])
+            self.assertEqual(calls[-1], ("1.png", config["prompt"]))
+            self.assertEqual(self.frame(updated, second)["points"]["nose"]["x"], 29)
             original_target = config["target"]
             config["target"] = "another animal"
-            self.post("/api/settings", {"project_id": project["id"], "config": config})
-            self.assertIsNone(self.run_job(project, "one")["job"]["error"])
-            self.assertEqual(self.frame(project)["points"]["nose"]["x"], 1)
+            other = self.post("/api/settings", {"project_id": project["id"], "config": config})["project"]
+            self.assertIsNone(self.run_job(other, second)["job"]["error"])
+            self.assertEqual(self.frame(other, second)["points"]["nose"]["x"], 1)
             config["target"] = original_target
-            self.post("/api/settings", {"project_id": project["id"], "config": config})
-            self.assertIsNone(self.run_job(project, "one")["job"]["error"])
-            self.assertEqual(self.frame(project)["points"]["nose"]["x"], 29)
+            restored = self.post("/api/settings", {"project_id": project["id"], "config": config})["project"]
+            self.assertIsNone(self.run_job(restored, second)["job"]["error"])
+            self.assertEqual(self.frame(restored, second)["points"]["nose"]["x"], 29)
         self.assertNotIn(secret, json.dumps(self.client.get("/api/state").get_json()))
         for file in Path(project["project_dir"]).rglob("*"):
             if file.is_file():
@@ -175,13 +187,13 @@ class ProjectTest(unittest.TestCase):
         image.write_bytes(source)
         self.assertEqual(self.frame(self.project())["points"]["nose"]["x"], 20)
 
-    def test_edit_completed_frame_during_batch(self):
+    def test_edit_completed_frame_while_another_frame_runs(self):
         project = self.project()
         config = project["config"]
         config["prompt"] += " Check the tail."
-        self.post("/api/settings", {"project_id": project["id"], "config": config})
-        self.run_job(project, "one")
+        project = self.post("/api/settings", {"project_id": project["id"], "config": config})["project"]
         frame = self.frame(project)
+        other = project["frames"][1]["id"]
         from keypoint_draft.annotate import Annotator
 
         annotate = Annotator.annotate
@@ -192,7 +204,7 @@ class ProjectTest(unittest.TestCase):
             return annotate(engine, *args, **kwargs)
 
         with patch("keypoint_draft.server.Annotator.annotate", slow):
-            self.post("/api/run", {"project_id": project["id"], "mode": "all"})
+            self.post("/api/run", {"project_id": project["id"], "config_id": project["config_id"], "frame_id": other})
             try:
                 self.assertTrue(fetching.wait(timeout=3))
                 self.post("/api/frame/" + str(frame["id"]), {

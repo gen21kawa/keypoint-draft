@@ -131,13 +131,13 @@ function applyState(newState) {
 function syncActions() {
   const running = !!state.job?.running;
   for (const tab of document.querySelectorAll('.nav')) tab.disabled = tab.dataset.view !== 'setup' && !project();
-  for (const id of ['open-btn', 'browse-btn', 'demo', 'save-settings', 'try-one', 'run-all']) $(id).disabled = running;
-  $('draft-frame').disabled = running || !frame;
+  for (const id of ['open-btn', 'browse-btn', 'demo', 'save-settings', 'start-annotation', 'change-model']) $(id).disabled = running;
+  $('run-model').disabled = running || !imageReady || !frame;
   const index = itemList().findIndex(f => f.id === frame?.id);
   $('prev').disabled = index <= 0;
   $('next').disabled = index < 0 || index >= itemList().length - 1;
   $('accept').disabled = !imageReady || !frame?.annotated;
-  $('invisible').disabled = !imageReady || !frame?.annotated || !selected;
+  $('invisible').disabled = !imageReady || !frame || !selected;
   $('zoom-out').disabled = !frame || zoom <= 1;
   $('zoom-in').disabled = !frame || zoom >= 8;
   $('zoom-fit').disabled = !frame;
@@ -298,18 +298,16 @@ async function chooseFolder() {
   }
 }
 
-async function run(mode, frameId) {
-  if (view === 'setup') await saveSettings();
-  const first = frameId ?? project().frames[0]?.id;
-  if (first == null) throw new Error('There are no images in this project.');
-  const body = {project_id: project().id, config_id: project().config_id, mode};
-  if (mode === 'one') body.frame_id = first;
-  const data = await request('/api/run', body);
-  $('attention').checked = false;
+async function startAnnotation() {
+  await saveSettings();
+  await go('review');
+}
+
+async function runModel() {
+  if (view !== 'review' || !frame || !imageReady || state.job.running) return;
+  const body = {project_id: project().id, config_id: project().config_id, frame_id: frame.id};
   $('error').hidden = true;
-  applyState(data);
-  setView('review');
-  await selectFrame(first);
+  applyState(await request('/api/run', body));
 }
 
 function updateProgress() {
@@ -317,9 +315,8 @@ function updateProgress() {
   const job = state.job || {};
   $('progress').hidden = !job.running;
   if (job.running) {
-    $('progress-text').textContent = `Annotating · ${job.done} of ${countText(job.total)} complete`;
-    $('progress-bar').max = Math.max(1, job.total);
-    $('progress-bar').value = job.done;
+    const image = project()?.frames.find(f => f.id === job.frame_id);
+    $('progress-text').textContent = `Running model on ${image?.name || 'the selected frame'}…`;
     pollTimer = setTimeout(poll, 550);
   }
 }
@@ -377,8 +374,11 @@ function renderFrame() {
   $('no-frame').textContent = "No frames match this filter.";
   $('dimensions').textContent = frame ? `${frame.width} × ${frame.height} px` : '';
   $('save-status').textContent = frame?.reviewed ? 'Reviewed' : '';
-  $('draft-frame').hidden = !frame || frame.annotated;
-  $('accept').hidden = !!frame && !frame.annotated;
+  const config = project().config;
+  const providerName = providers.find(p => p.id === config.provider)?.name || 'Offline demo';
+  $('active-model').textContent = [providerName, config.model, config.effort].filter(Boolean).join(' · ');
+  $('model-hint').textContent = !frame ? '' : frame.model_current ? 'This frame already has results for these settings.' :
+    config.provider === 'mock' ? 'Runs on this frame offline.' : 'Sends only this frame to the selected provider.';
   const points = frame?.points || {};
   if (!selected || !Object.hasOwn(points, selected)) selected = orderedNames()[0] || null;
   if (frame) {
@@ -478,7 +478,7 @@ function svgEl(type, attrs) {
 function drawMarkers() {
   const markers = $('markers');
   markers.replaceChildren();
-  if (!frame || !frame.annotated) return;
+  if (!frame) return;
   const scale = $('stage').getBoundingClientRect().width / frame.width;
   if (!scale) return;
   orderedNames().forEach((name, i) => {
@@ -518,7 +518,7 @@ function pointerStart(event) {
       left: $('viewport').scrollLeft, top: $('viewport').scrollTop};
   } else {
     const hit = event.target.closest('[data-name]')?.getAttribute('data-name');
-    if (!frame.annotated || (!hit && !selected)) return;
+    if (!hit && !selected) return;
     if (hit) selected = hit;
     const p = eventPoint(event);
     // Preserve the offset when grabbing a point by its label or outer ring.
@@ -542,7 +542,7 @@ function pointerMove(event) {
   }
   const p = eventPoint(event);
   drag.point = {...pixelPoint(p.x + drag.offset.x, p.y + drag.offset.y, frame.width, frame.height),
-    valid: true, visibility: 'visible'};
+    valid: true, visibility: drag.hit ? frame.points[drag.name].visibility : 'visible'};
   drawMarkers();
 }
 
@@ -557,8 +557,8 @@ function pointerEnd(event, cancel = false) {
   if (cancel || finished.pan || (finished.hit && tapped)) {
     drawMarkers(); return;
   }
-  const {x, y} = finished.point;
-  void act(() => edit({points: {[finished.name]: {x, y, visibility: 'visible'}}}));
+  const {x, y, visibility} = finished.point;
+  void act(() => edit({points: {[finished.name]: {x, y, visibility}}}));
 }
 
 async function edit(change) {
@@ -639,9 +639,12 @@ $('settings').addEventListener('input', () => { dirty = true; });
 $('provider').onchange = () => { $('api-key').value = ''; configureModel(); };
 $('model').oninput = () => updateEfforts($('effort').value);
 $('save-settings').onclick = () => act(async () => { await saveSettings(); notice('Settings saved.'); });
-$('try-one').onclick = () => act(() => run('one'));
-$('settings').onsubmit = e => { e.preventDefault(); void act(() => run('all')); };
-$('draft-frame').onclick = () => act(() => run('one', frame.id));
+$('settings').onsubmit = e => { e.preventDefault(); void act(startAnnotation); };
+$('run-model').onclick = () => act(runModel);
+$('change-model').onclick = () => act(async () => {
+  await go('setup');
+  requestAnimationFrame(() => $('model').focus());
+});
 for (const tab of document.querySelectorAll('.nav')) tab.onclick = () => act(() => go(tab.dataset.view));
 $('go-export').onclick = () => act(() => go('export'));
 $('frames').onchange = () => act(() => selectFrame(Number($('frames').value)));
