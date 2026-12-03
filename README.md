@@ -1,0 +1,57 @@
+# Keypoint Draft
+
+Draft image landmarks with a vision-language model, correct them in a local browser editor, and export training labels for SLEAP or DeepLabCut.
+
+## Launch
+
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) once, then run this command on macOS, Windows, or Linux:
+
+```sh
+uvx --python 3.12 --from https://github.com/gen21kawa/keypoint-draft/archive/refs/tags/v0.1.0.zip keypoint-draft
+```
+
+Your default browser opens the editor. The first launch downloads Python and the required libraries. Choose **Try demo** to review four mouse drawings and export labels without an API key. Keep the terminal open while working. Press Ctrl+C there to exit.
+
+From a source checkout, use `uv run --python 3.12 keypoint-draft`. Add `--no-browser` to print the local URL or `--port 8080` to choose a port.
+
+![Reviewing nose and tail landmarks on a bundled mouse drawing](docs/review.png)
+
+## Annotate your images
+
+1. Open the folder containing your still images. Use one named target per frame, for example the white mouse in a cage with two mice. Supply single-frame images saved in their display orientation. Subfolders can contain images with the same filename.
+2. Describe the target and give annotation instructions such as “Use the animal’s own left and right.” Enter one keypoint per line. A definition after a colon can distinguish sites such as `left_ear: center of the anatomical left ear base`.
+3. Choose a provider, a vision-capable model ID and a reasoning effort, or keep the provider default. Enter an API key in the masked field or set the provider’s environment variable before launching.
+4. Choose **Try one image** to inspect the overlay and refine the instructions. **Annotate folder** reuses completed requests with matching settings. Running a live annotation sends the selected image and prompt to the chosen provider and uses your API account.
+5. In **Review**, drag a point, select a landmark and click to place it, or choose **Mark invisible**. Zoom in for precision. Use the arrow keys to move between frames and A to accept and advance. The missing-point filter helps you find frames that need attention.
+6. In **Export**, choose all annotated frames or reviewed frames only. The displayed count is the number of frames that will be written. Choose SLEAP or DeepLabCut and use the resulting local path to open your labels.
+
+| Provider | Environment variable |
+| --- | --- |
+| OpenAI | `OPENAI_API_KEY` |
+| Google Gemini | `GEMINI_API_KEY` |
+| Anthropic Claude | `ANTHROPIC_API_KEY` |
+| OpenRouter | `OPENROUTER_API_KEY` |
+
+The editor runs on the loopback interface. A key entered in the browser is held in memory for the local session. Project data and exports are stored beside the input folder under `<folder>.keypoint-draft/`. Reopen the same image folder to resume your project. Human corrections and model predictions are saved separately.
+
+## Export compatibility
+
+- **SLEAP** writes editable user instances with embedded image pixels to a portable `.slp` file. It can be opened after moving the file away from the original images.
+- **DeepLabCut** writes `config.yaml`, original-size PNGs, matching CSV and HDF5 label tables, and lossless videos grouping stills by image size. `frame-map.csv` maps each exported frame to its source. Open the config in DeepLabCut. If you move the project, update its project and video paths in the config.
+- Coordinates are floating-point pixel centers measured from the original image’s top-left corner. Missing landmarks are exported with NaN coordinates.
+
+## Development checks
+
+```sh
+uv run --python 3.12 python -m unittest discover -s tests -v
+```
+
+For browser coordinate and keypoint parsing checks, run `node --test tests/geometry.test.mjs`. The offline provider tests use simulated API responses. The export tests read back the written image pixels, coordinates and missing values. The following command also exercises the downstream application readers and training-data generators in an isolated environment:
+
+```sh
+uv run --isolated --python 3.12 --with deeplabcut==3.0.3 --with sleap==1.6.6 --with sleap-nn==0.3.5 python -m unittest discover -s tests -p test_exports.py -v
+```
+
+For the optional browser release check, install Playwright in the test environment and run `playwright install chromium`. Set `KEYPOINT_DRAFT_BROWSER_TEST=1` and run the unittest command above. The test drives the browser, restarts the app, and reads back the corrected landmarks from both export formats.
+
+The package and original mouse drawings are distributed under the [MIT license](LICENSE).

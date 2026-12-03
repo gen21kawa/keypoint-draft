@@ -1,0 +1,122 @@
+[
+  {
+    "image": "mouse-1.png",
+    "width": 256,
+    "height": 144,
+    "instances": [
+      {
+        "id": "animal_1",
+        "keypoints": {
+          "nose": {
+            "x": 46,
+            "y": 72,
+            "valid": true,
+            "visibility": "visible"
+          },
+          "tail_base": {
+            "x": 183,
+            "y": 77,
+            "valid": true,
+            "visibility": "visible"
+          },
+          "tail_tip": {
+            "x": 233,
+            "y": 91,
+            "valid": true,
+            "visibility": "visible"
+          }
+        }
+      }
+    ]
+  },
+  {
+    "image": "mouse-2.png",
+    "width": 256,
+    "height": 144,
+    "instances": [
+      {
+        "id": "animal_1",
+        "keypoints": {
+          "nose": {
+            "x": 46,
+            "y": 72,
+            "valid": true,
+            "visibility": "visible"
+          },
+          "tail_base": {
+            "x": 183,
+            "y": 77,
+            "valid": true,
+            "visibility": "visible"
+          },
+          "tail_tip": {
+            "x": 233,
+            "y": 103,
+            "valid": true,
+            "visibility": "visible"
+          }
+        }
+      }
+    ]
+  },
+  {
+    "image": "mouse-3.png",
+    "width": 256,
+    "height": 144,
+    "instances": [
+      {
+        "id": "animal_1",
+        "keypoints": {
+          "nose": {
+            "x": 209,
+            "y": 72,
+            "valid": true,
+            "visibility": "visible"
+          },
+          "tail_base": {
+            "x": 72,
+            "y": 77,
+            "valid": true,
+            "visibility": "visible"
+          },
+          "tail_tip": {
+            "x": 22,
+            "y": 91,
+            "valid": true,
+            "visibility": "visible"
+          }
+        }
+      }
+    ]
+  },
+  {
+    "image": "mouse-4.png",
+    "width": 256,
+    "height": 144,
+    "instances": [
+      {
+        "id": "animal_1",
+        "keypoints": {
+          "nose": {
+            "x": 209,
+            "y": 72,
+            "valid": true,
+            "visibility": "visible"
+          },
+          "tail_base": {
+            "x": 72,
+            "y": 77,
+            "valid": true,
+            "visibility": "visible"
+          },
+          "tail_tip": {
+            "x": 22,
+            "y": 83,
+            "valid": true,
+            "visibility": "visible"
+          }
+        }
+      }
+    ]
+  }
+]

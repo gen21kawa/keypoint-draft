@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "keypoint-draft"
+version = "0.1.0"
+description = "Draft, review, and export image keypoints in a local browser editor."
+readme = "README.md"
+requires-python = ">=3.11,<3.14"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = [
+    "Flask>=3.1,<4",
+    "Pillow>=10",
+    "filelock>=3.13",
+    "certifi",
+    "numpy>=1.26",
+    "pandas>=2.2,<3",
+    "tables>=3.9",
+    "PyYAML>=6",
+    "imageio-ffmpeg>=0.5",
+    "sleap-io==0.9.5",
+]
+
+[project.urls]
+Homepage = "https://github.com/gen21kawa/keypoint-draft"
+Issues = "https://github.com/gen21kawa/keypoint-draft/issues"
+
+[project.scripts]
+keypoint-draft = "keypoint_draft.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+namespaces = false
+
+[tool.setuptools.package-data]
+keypoint_draft = ["static/*", "demo/*.json", "demo/frames/*.png"]

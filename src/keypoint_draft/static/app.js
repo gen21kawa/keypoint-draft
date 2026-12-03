@@ -1,0 +1,573 @@
+import {fittedScale, parseLandmarks, pixelPoint} from './geometry.mjs';
+
+const $ = id => document.getElementById(id);
+const ns = 'http://www.w3.org/2000/svg';
+const palette = ['#52bb94', '#ee976a', '#80a2e2', '#e5c867', '#b99cde', '#70c3d1', '#ed9cbb'];
+const views = ['setup', 'review', 'export'];
+let state = {project: null, job: {}};
+let providers = [];
+let view = 'setup';
+let frame = null;
+let selected = null;
+let dirty = false;
+let formConfigId = null;
+let busy = false;
+let zoom = 1;
+let drag = null;
+let panMode = false;
+let imageReady = false;
+let pollTimer, noticeTimer;
+
+async function request(path, body) {
+  const options = body === undefined ? {} : {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
+  };
+  const response = await fetch(path, {...options, cache: 'no-store'});
+  const data = await response.json();
+  if (!response.ok) {
+    const error = new Error(data.error || `Request failed (${response.status}).`);
+    error.status = response.status;
+    throw error;
+  }
+  return data;
+}
+
+function showError(error) {
+  $('error-text').textContent = error.message || String(error);
+  $('error').hidden = false;
+  $('error').scrollIntoView({block: 'nearest'});
+}
+
+function notice(text) {
+  clearTimeout(noticeTimer);
+  $('notice').textContent = text;
+  $('notice').hidden = false;
+  noticeTimer = setTimeout(() => { $('notice').hidden = true; }, 2900);
+}
+
+async function act(operation) {
+  if (busy) return;
+  busy = true;
+  document.documentElement.setAttribute('aria-busy', 'true');
+  // Prevent a second gesture against an outdated frame while its save is in flight.
+  document.querySelector('main').inert = true;
+  document.querySelector('.topbar').inert = true;
+  try {
+    await operation();
+  } catch (error) {
+    showError(error);
+    if (error.status === 409) {
+      try { await refresh(); } catch (refreshError) { showError(refreshError); }
+    }
+  } finally {
+    busy = false;
+    document.querySelector('main').inert = false;
+    document.querySelector('.topbar').inert = false;
+    document.documentElement.removeAttribute('aria-busy');
+    syncActions();
+  }
+}
+
+const project = () => state.project;
+const framePath = id => `/api/frame/${id}?project_id=${encodeURIComponent(project().id)}`;
+const selection = name => document.querySelector(`input[name="${name}"]:checked`).value;
+const itemList = () => (project()?.frames || []).filter(f => !$('attention').checked || f.needs_attention);
+const countText = (n, noun = 'frame') => `${n} ${noun}${n === 1 ? '' : 's'}`;
+
+function setView(next) {
+  view = next;
+  for (const id of views) $(id).hidden = id !== view;
+  for (const tab of document.querySelectorAll('.nav')) {
+    const current = tab.dataset.view === view;
+    tab.classList.toggle('active', current);
+    if (current) tab.setAttribute('aria-current', 'page');
+    else tab.removeAttribute('aria-current');
+  }
+  if (view === 'review') requestAnimationFrame(layoutStage);
+  if (view === 'export') updateExport();
+  window.scrollTo(0, 0);
+}
+
+async function go(next) {
+  if (!project() && next !== 'setup') return;
+  if (view === 'setup' && next !== view && dirty) await saveSettings();
+  setView(next);
+  if (next === 'review') await selectFrame(frame?.id);
+}
+
+function applyState(newState) {
+  const changed = (project()?.id ?? null) !== (newState.project?.id ?? null);
+  state = newState;
+  if (changed) {
+    frame = null;
+    selected = null;
+    dirty = false;
+    zoom = 1;
+    $('attention').checked = false;
+    $('api-key').value = '';
+    $('export-result').hidden = true;
+    if (project()) fillSettings();
+  }
+  $('setup').classList.toggle('has-project', !!project());
+  $('settings').hidden = !project();
+  if (project()) {
+    $('image-dir').value = project().image_dir;
+    $('folder-summary').textContent = `${countText(project().frames.length)} · Project saved in ${project().project_dir}`;
+    $('review-summary').textContent = `${countText(project().frames.length)} · ${project().counts.all} annotated · ${project().counts.reviewed} reviewed`;
+  } else {
+    setView('setup');
+  }
+  updateFrameOptions();
+  updateExport();
+  syncActions();
+  updateProgress();
+}
+
+function syncActions() {
+  const running = !!state.job?.running;
+  for (const tab of document.querySelectorAll('.nav')) tab.disabled = tab.dataset.view !== 'setup' && !project();
+  for (const id of ['open-btn', 'demo', 'save-settings', 'try-one', 'run-all']) $(id).disabled = running;
+  $('draft-frame').disabled = running || !frame;
+  const index = itemList().findIndex(f => f.id === frame?.id);
+  $('prev').disabled = index <= 0;
+  $('next').disabled = index < 0 || index >= itemList().length - 1;
+  $('accept').disabled = !imageReady || !frame?.annotated;
+  $('invisible').disabled = !imageReady || !frame?.annotated || !selected;
+  $('zoom-out').disabled = !frame || zoom <= 1;
+  $('zoom-in').disabled = !frame || zoom >= 8;
+  $('zoom-fit').disabled = !frame;
+  $('pan').disabled = !frame || zoom <= 1;
+}
+
+function fillSettings() {
+  const config = project().config;
+  formConfigId = project().config_id;
+  $('target').value = config.target || '';
+  $('prompt').value = config.prompt || '';
+  $('keypoints').value = config.keypoints.map(k => k.name + (k.definition ? ': ' + k.definition : '')).join('\n');
+  $('provider').replaceChildren(...providers.map(p => new Option(p.name, p.id)));
+  if (config.provider === 'mock') $('provider').append(new Option('Offline demo', 'mock'));
+  $('provider').value = config.provider;
+  configureModel(config.model, config.effort);
+}
+
+function provider() {
+  return providers.find(p => p.id === $('provider').value) ||
+    {id: 'mock', models: [{id: 'demo', efforts: []}], efforts: [], env: ''};
+}
+
+function configureModel(value, effort) {
+  const p = provider();
+  $('models').replaceChildren(...p.models.map(m => new Option(m.id)));
+  $('model').value = value || p.models[0]?.id || '';
+  $('model').disabled = p.id === 'mock';
+  $('api-key').disabled = p.id === 'mock';
+  $('key-help').textContent = p.env ?
+    `Use a session key or set ${p.env} before launching.` : 'The demo runs without a key.';
+  updateEfforts(effort);
+}
+
+function updateEfforts(current) {
+  const p = provider();
+  const known = p.models.find(m => m.id === $('model').value.trim());
+  const levels = known ? known.efforts : p.efforts;
+  $('effort').replaceChildren(new Option('Provider default', ''), ...levels.map(e => new Option(e, e)));
+  $('effort').value = levels.includes(current) ? current : '';
+  $('effort').disabled = levels.length === 0;
+}
+
+async function saveSettings() {
+  if (!$('settings').reportValidity()) throw new Error('Complete the highlighted annotation settings.');
+  const keypoints = parseLandmarks($('keypoints').value);
+  if (!keypoints.length) throw new Error('Enter at least one keypoint.');
+  const config = {target: $('target').value.trim(), prompt: $('prompt').value.trim(), keypoints,
+    provider: $('provider').value, model: $('model').value.trim(), effort: $('effort').value || null};
+  const body = {project_id: project().id, config_id: formConfigId, config};
+  if ($('api-key').value.trim()) body.api_key = $('api-key').value.trim();
+  applyState(await request('/api/settings', body));
+  formConfigId = project().config_id;
+  $('api-key').value = '';
+  dirty = false;
+}
+
+async function openProject(demo) {
+  const path = $('image-dir').value.trim();
+  const data = await request(demo ? '/api/demo' : '/api/open', demo ? {} : {image_dir: path});
+  applyState(data);
+  fillSettings();
+  dirty = false;
+  $('api-key').value = '';
+  $('error').hidden = true;
+  if (demo || project().counts.all > 0) await go('review');
+  else {
+    setView('setup');
+    requestAnimationFrame(() => $('target').focus());
+  }
+}
+
+async function run(mode, frameId) {
+  if (view === 'setup') await saveSettings();
+  const first = frameId ?? project().frames[0]?.id;
+  if (first == null) throw new Error('There are no images in this project.');
+  const body = {project_id: project().id, config_id: project().config_id, mode};
+  if (mode === 'one') body.frame_id = first;
+  const data = await request('/api/run', body);
+  $('attention').checked = false;
+  $('error').hidden = true;
+  applyState(data);
+  setView('review');
+  await selectFrame(first);
+}
+
+function updateProgress() {
+  clearTimeout(pollTimer);
+  const job = state.job || {};
+  $('progress').hidden = !job.running;
+  if (job.running) {
+    $('progress-text').textContent = `Annotating · ${job.done} of ${countText(job.total)} complete`;
+    $('progress-bar').max = Math.max(1, job.total);
+    $('progress-bar').value = job.done;
+    pollTimer = setTimeout(poll, 550);
+  }
+}
+
+async function poll() {
+  if (busy || drag) { pollTimer = setTimeout(poll, 450); return; }
+  await act(async () => {
+    const wasAnnotated = frame?.annotated;
+    const data = await request('/api/state');
+    applyState(data);
+    const entry = project()?.frames.find(f => f.id === frame?.id);
+    if (view === 'review' && (!state.job.running || (!!entry?.annotated !== !!wasAnnotated))) await selectFrame(frame?.id);
+    if (!state.job.running) {
+      if (state.job.error) showError(new Error(state.job.error));
+      else notice('Annotation complete. Changes saved.');
+    }
+  });
+  if (state.job?.running) {
+    clearTimeout(pollTimer);
+    pollTimer = setTimeout(poll, 650);
+  }
+}
+
+async function refresh() {
+  applyState(await request('/api/state'));
+  if (view === 'review') await selectFrame(frame?.id);
+}
+
+function updateFrameOptions() {
+  const visible = itemList();
+  $('frames').replaceChildren(...visible.map(f => new Option(f.name, String(f.id))));
+  const index = visible.findIndex(f => f.id === frame?.id);
+  if (index >= 0) $('frames').value = String(frame.id);
+  $('frames').disabled = !visible.length;
+  $('frame-count').textContent = visible.length ? `${Math.max(index + 1, 1)} / ${visible.length}` : '0 / 0';
+}
+
+async function selectFrame(id) {
+  const visible = itemList();
+  const next = visible.find(f => f.id === id) || visible[0];
+  const changed = next?.id !== frame?.id;
+  frame = next ? await request(framePath(next.id)) : null;
+  if (changed) {
+    selected = null;
+    zoom = 1;
+    setPan(false);
+  }
+  renderFrame();
+}
+
+function renderFrame() {
+  $('stage').hidden = !frame;
+  $('stage').style.display = frame ? 'block' : 'none';
+  $('no-frame').hidden = !!frame;
+  $('no-frame').textContent = "No frames match this filter.";
+  $('dimensions').textContent = frame ? `${frame.width} × ${frame.height} px` : '';
+  $('save-status').textContent = frame?.reviewed ? 'Reviewed' : '';
+  $('draft-frame').hidden = !frame || frame.annotated;
+  $('accept').hidden = !!frame && !frame.annotated;
+  const points = frame?.points || {};
+  if (!selected || !Object.hasOwn(points, selected)) selected = orderedNames()[0] || null;
+  if (frame) {
+    $('stage').setAttribute('viewBox', `-0.5 -0.5 ${frame.width} ${frame.height}`);
+    $('stage').setAttribute('aria-label', 'Editable landmarks on ' + frame.name);
+    if ($('frame-image').getAttribute('href') !== frame.image_url) loadImage(frame);
+    else $('no-frame').hidden = imageReady;
+  } else {
+    imageReady = false;
+    $('frame-image').removeAttribute('href');
+    $('stage').classList.remove('loading');
+  }
+  updateFrameOptions();
+  renderList();
+  layoutStage();
+  syncActions();
+}
+
+function loadImage(current) {
+  imageReady = false;
+  const image = svgEl('image', {id: 'frame-image', x: -0.5, y: -0.5,
+    width: current.width, height: current.height, preserveAspectRatio: 'none'});
+  $('frame-image').replaceWith(image);
+  $('stage').classList.add('loading');
+  $('no-frame').textContent = 'Loading image…';
+  $('no-frame').hidden = false;
+  image.addEventListener('load', () => {
+    if (image !== $('frame-image') || frame?.image_url !== current.image_url) return;
+    imageReady = true;
+    $('stage').classList.remove('loading');
+    $('no-frame').hidden = true;
+    renderList(); layoutStage(); syncActions();
+  }, {once: true});
+  image.addEventListener('error', () => {
+    if (image !== $('frame-image') || frame?.image_url !== current.image_url) return;
+    $('no-frame').textContent = 'Could not load this image. Reopen the folder to refresh its files.';
+    $('no-frame').hidden = false;
+    syncActions();
+  }, {once: true});
+  image.setAttribute('href', current.image_url);
+}
+
+function hasXY(point) {
+  return point.valid && Number.isFinite(point.x) && Number.isFinite(point.y);
+}
+
+function orderedNames() {
+  const points = frame?.points || {};
+  return (project()?.config.keypoints || []).map(k => k.name).filter(name => Object.hasOwn(points, name));
+}
+
+function renderList() {
+  const names = imageReady ? orderedNames() : [];
+  $('point-count').textContent = `${names.filter(n => hasXY(frame.points[n])).length} / ${names.length} placed`;
+  $('point-list').replaceChildren(...names.map((name, i) => {
+    const point = frame.points[name];
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'point-row' + (name === selected ? ' active' : '');
+    button.setAttribute('aria-pressed', String(name === selected));
+    button.addEventListener('click', () => {
+      if (busy || drag) return;
+      selected = name;
+      renderList(); drawMarkers(); syncActions();
+      Array.from($('point-list').children)[i]?.focus({preventScroll: true});
+    });
+    const dot = document.createElement('i');
+    dot.className = 'swatch';
+    dot.style.background = palette[i % palette.length];
+    const title = document.createElement('span');
+    title.textContent = name;
+    const status = document.createElement('small');
+    status.className = 'point-state';
+    status.textContent = !frame.annotated ? 'Pending' : !point.valid ? 'Invalid' : hasXY(point) ? 'Placed' :
+      point.visibility === 'unknown' ? 'Missing' : point.visibility;
+    button.append(dot, title, status);
+    return button;
+  }));
+}
+
+function layoutStage() {
+  if (!frame || view !== 'review') return;
+  const viewport = $('viewport');
+  const scale = fittedScale(frame.width, frame.height, viewport.clientWidth, viewport.clientHeight, zoom);
+  $('stage').style.width = frame.width * scale + 'px';
+  $('stage').style.height = frame.height * scale + 'px';
+  $('zoom-fit').textContent = zoom === 1 ? 'Fit' : Math.round(zoom * 100) + '%';
+  drawMarkers();
+}
+
+function svgEl(type, attrs) {
+  const el = document.createElementNS(ns, type);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  return el;
+}
+
+function drawMarkers() {
+  const markers = $('markers');
+  markers.replaceChildren();
+  if (!frame || !frame.annotated) return;
+  const scale = $('stage').getBoundingClientRect().width / frame.width;
+  if (!scale) return;
+  orderedNames().forEach((name, i) => {
+    const point = drag?.name === name && drag.point ? drag.point : frame.points[name];
+    if (!hasXY(point)) return;
+    const g = svgEl('g', {'data-name': name, transform: `translate(${point.x} ${point.y}) scale(${1 / scale})`});
+    g.append(svgEl('circle', {r: 12, fill: 'transparent'}));
+    if (name === selected) g.append(svgEl('circle', {r: 7.5, fill: 'none', stroke: 'white', 'stroke-width': 1.5}));
+    g.append(svgEl('circle', {r: 4.5, fill: palette[i % palette.length], stroke: '#172c25', 'stroke-width': 1.6}));
+    if ($('show-names').checked) {
+      const left = (frame.width - point.x) * scale < name.length * 7 + 13 && point.x * scale > name.length * 7;
+      const label = svgEl('text', {x: left ? -8 : 8, y: point.y * scale < 16 ? 15 : -7,
+        'text-anchor': left ? 'end' : 'start', fill: '#fff', stroke: '#1c2a24',
+        'stroke-width': 3, 'paint-order': 'stroke', 'stroke-linejoin': 'round', 'font-size': 12, 'font-weight': 650});
+      label.textContent = name; g.append(label);
+    }
+    markers.append(g);
+  });
+}
+
+function eventPoint(event) {
+  const matrix = $('stage').getScreenCTM();
+  const p = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
+  return pixelPoint(p.x, p.y, frame.width, frame.height);
+}
+
+function setPan(on) {
+  panMode = on;
+  $('pan').setAttribute('aria-pressed', String(on));
+  $('stage').classList.toggle('pan-mode', on);
+}
+
+function pointerStart(event) {
+  if (busy || drag || !frame || !imageReady || event.button !== 0) return;
+  if (panMode) {
+    drag = {pan: true, startX: event.clientX, startY: event.clientY,
+      left: $('viewport').scrollLeft, top: $('viewport').scrollTop};
+  } else {
+    const hit = event.target.closest('[data-name]')?.getAttribute('data-name');
+    if (!frame.annotated || (!hit && !selected)) return;
+    if (hit) selected = hit;
+    const p = eventPoint(event);
+    // Preserve the offset when grabbing a point by its label or outer ring.
+    const offset = hit ? {x: frame.points[hit].x - p.x, y: frame.points[hit].y - p.y} : {x: 0, y: 0};
+    drag = {name: selected, offset, hit, startX: event.clientX, startY: event.clientY};
+    if (!hit) drag.point = {...p, valid: true, visibility: 'visible'};
+    renderList(); drawMarkers();
+  }
+  drag.pointerId = event.pointerId;
+  $('stage').classList.add('dragging');
+  $('stage').setPointerCapture(event.pointerId);
+  event.preventDefault();
+}
+
+function pointerMove(event) {
+  if (!drag || drag.pointerId !== event.pointerId) return;
+  if (drag.pan) {
+    $('viewport').scrollLeft = drag.left + drag.startX - event.clientX;
+    $('viewport').scrollTop = drag.top + drag.startY - event.clientY;
+    return;
+  }
+  const p = eventPoint(event);
+  drag.point = {...pixelPoint(p.x + drag.offset.x, p.y + drag.offset.y, frame.width, frame.height),
+    valid: true, visibility: 'visible'};
+  drawMarkers();
+}
+
+function pointerEnd(event, cancel = false) {
+  if (!drag || drag.pointerId !== event.pointerId) return;
+  if (!cancel && !drag.pan) pointerMove(event);
+  const finished = drag;
+  drag = null;
+  $('stage').classList.remove('dragging');
+  if ($('stage').hasPointerCapture(event.pointerId)) $('stage').releasePointerCapture(event.pointerId);
+  const tapped = Math.hypot(event.clientX - finished.startX, event.clientY - finished.startY) < 1;
+  if (cancel || finished.pan || (finished.hit && tapped)) {
+    drawMarkers(); return;
+  }
+  const {x, y} = finished.point;
+  void act(() => edit({points: {[finished.name]: {x, y, visibility: 'visible'}}}));
+}
+
+async function edit(change) {
+  const id = frame.id;
+  $('save-status').textContent = 'Saving…';
+  try {
+    frame = await request('/api/frame/' + id,
+      {project_id: project().id, revision: frame.revision, ...change});
+  } catch (error) {
+    drawMarkers();
+    $('save-status').textContent = 'Save failed';
+    throw error;
+  }
+  applyState(await request('/api/state'));
+  if (itemList().some(f => f.id === id)) renderFrame();
+  else await selectFrame();
+  if (frame?.id === id) $('save-status').textContent = frame.reviewed ? 'Reviewed' : 'Saved';
+}
+
+async function navigate(direction) {
+  const visible = itemList();
+  const index = visible.findIndex(f => f.id === frame?.id);
+  if (index >= 0 && visible[index + direction]) await selectFrame(visible[index + direction].id);
+}
+
+async function accept() {
+  if (!frame?.annotated || !imageReady) return;
+  const visible = itemList();
+  const next = visible[visible.findIndex(f => f.id === frame.id) + 1];
+  await edit({reviewed: true});
+  if (next) await selectFrame(next.id);
+  else notice('Frame reviewed. End of this selection.');
+}
+
+function changeZoom(next) {
+  zoom = Math.min(8, Math.max(1, next));
+  if (zoom === 1) setPan(false);
+  layoutStage(); syncActions();
+}
+
+function updateExport() {
+  const counts = project()?.counts || {all: 0, reviewed: 0};
+  $('all-count').textContent = counts.all;
+  $('reviewed-count').textContent = counts.reviewed;
+  const n = counts[selection('scope')];
+  $('export-count').textContent = `${countText(n)} selected for export`;
+  $('export-submit').disabled = !n;
+}
+
+async function exportLabels() {
+  const label = $('export-submit').textContent;
+  $('export-submit').textContent = 'Exporting…';
+  $('export-submit').disabled = true;
+  try {
+    const data = await request('/api/export', {project_id: project().id, format: selection('format'), scope: selection('scope'),
+      expected_count: project().counts[selection('scope')]});
+    $('export-result').textContent = `Exported ${countText(data.count)} to ${data.path}`;
+    $('export-result').hidden = false;
+  } finally { $('export-submit').textContent = label; updateExport(); }
+}
+
+$('open-form').addEventListener('submit', e => { e.preventDefault(); void act(() => openProject(false)); });
+$('demo').onclick = () => act(() => openProject(true));
+$('settings').addEventListener('input', () => { dirty = true; });
+$('provider').onchange = () => { $('api-key').value = ''; configureModel(); };
+$('model').oninput = () => updateEfforts($('effort').value);
+$('save-settings').onclick = () => act(async () => { await saveSettings(); notice('Settings saved.'); });
+$('try-one').onclick = () => act(() => run('one'));
+$('settings').onsubmit = e => { e.preventDefault(); void act(() => run('all')); };
+$('draft-frame').onclick = () => act(() => run('one', frame.id));
+for (const tab of document.querySelectorAll('.nav')) tab.onclick = () => act(() => go(tab.dataset.view));
+$('go-export').onclick = () => act(() => go('export'));
+$('frames').onchange = () => act(() => selectFrame(Number($('frames').value)));
+$('prev').onclick = () => act(() => navigate(-1));
+$('next').onclick = () => act(() => navigate(1));
+$('attention').onchange = () => act(() => selectFrame(frame?.id));
+$('show-names').onchange = drawMarkers;
+$('invisible').onclick = () => act(() => edit({points: {[selected]: {x: null, y: null, visibility: 'invisible'}}}));
+$('accept').onclick = () => act(accept);
+$('zoom-in').onclick = () => changeZoom(zoom * 2);
+$('zoom-out').onclick = () => changeZoom(zoom / 2);
+$('zoom-fit').onclick = () => changeZoom(1);
+$('pan').onclick = () => setPan(!panMode);
+$('stage').onpointerdown = pointerStart;
+$('stage').onpointermove = pointerMove;
+$('stage').onpointerup = e => pointerEnd(e);
+$('stage').onpointercancel = e => pointerEnd(e, true);
+new ResizeObserver(layoutStage).observe($('viewport'));
+$('dismiss-error').onclick = () => { $('error').hidden = true; };
+$('export-form').oninput = () => { $('export-result').hidden = true; updateExport(); };
+$('export-form').onsubmit = e => { e.preventDefault(); void act(exportLabels); };
+document.addEventListener('keydown', e => {
+  if (view !== 'review' || busy || drag || e.repeat || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return;
+  if (e.target.closest('input, textarea, select, [contenteditable=true]')) return;
+  const shortcuts = {ArrowLeft: () => navigate(-1), ArrowRight: () => navigate(1), Enter: accept, a: accept};
+  if (e.key === 'Enter' && e.target.closest('button, a')) return;
+  if (Object.hasOwn(shortcuts, e.key)) { e.preventDefault(); void act(shortcuts[e.key]); }
+});
+
+void act(async () => {
+  const [catalog, data] = await Promise.all([request('/api/providers'), request('/api/state')]);
+  providers = catalog;
+  applyState(data);
+  if (project()?.counts.all) await go('review');
+});

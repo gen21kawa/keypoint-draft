@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#1c302b">
+  <title>Keypoint Draft</title>
+  <link rel="stylesheet" href="/static/styles.css">
+  <script type="module" src="/static/app.js"></script>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><span class="brandmark" aria-hidden="true"><i></i><i></i><i></i></span>Keypoint Draft</div>
+  <nav aria-label="Workspace">
+    <button class="nav active" data-view="setup" aria-current="page">Setup</button>
+    <button class="nav" data-view="review" disabled>Review</button>
+    <button class="nav" data-view="export" disabled>Export</button>
+  </nav>
+  <span class="local"><span class="signal"></span>Local workspace</span>
+</header>
+<main>
+  <div id="error" role="alert" hidden><span id="error-text"></span><button type="button" id="dismiss-error" aria-label="Dismiss error">×</button></div>
+  <div id="progress" role="status" hidden><span class="spinner" aria-hidden="true"></span><span id="progress-text"></span><progress id="progress-bar"></progress></div>
+  <section class="page" id="setup" aria-labelledby="setup-title">
+    <div class="page-head"><div><h1 id="setup-title">Project setup</h1><p>Start with a folder of still images, or explore the editor with sample frames.</p></div></div>
+    <div class="start-grid">
+      <section class="panel folder-panel">
+        <span class="folder-icon" aria-hidden="true"></span>
+        <h2>Open an image folder</h2>
+        <p>Paste a local folder path to create a project or reopen your saved work.</p>
+        <form id="open-form">
+          <label for="image-dir">Image folder path</label>
+          <input id="image-dir" type="text" required placeholder="/path/to/your/images" spellcheck="false" autocomplete="off">
+          <button class="primary" type="submit" id="open-btn">Open folder <span aria-hidden="true">→</span></button>
+        </form>
+      </section>
+      <section class="panel demo-panel">
+        <div class="demo-art" aria-hidden="true"><div class="demo-image"><img src="/demo-preview.png" alt=""><i class="demo-dot d1"></i><i class="demo-dot d2"></i><i class="demo-dot d3"></i></div></div>
+        <div class="demo-info"><h2>Try the mouse demo</h2><p>Four sample frames with editable landmarks. Runs offline, without an API key.</p><button id="demo" class="secondary">Try demo <span aria-hidden="true">↗</span></button></div>
+      </section>
+    </div>
+    <form id="settings" hidden>
+      <div class="section-head"><div><h2>Annotation settings</h2><p id="folder-summary"></p></div></div>
+      <div class="config-grid">
+        <div class="panel config-panel">
+          <h3>Subject and landmarks</h3>
+          <label for="target">Target</label><input id="target" type="text" required placeholder="White mouse">
+          <label for="prompt">Annotation prompt</label><textarea id="prompt" rows="3" placeholder="Use the animal’s own left and right."></textarea>
+          <label for="keypoints">Keypoints</label><span class="field-hint" id="kp-help">One per line. Add an optional definition after a colon.</span>
+          <textarea id="keypoints" rows="5" required spellcheck="false" aria-describedby="kp-help" placeholder="nose: Tip of the snout&#10;left_ear&#10;right_ear"></textarea>
+        </div>
+        <div class="panel config-panel">
+          <h3>Model connection</h3>
+          <label for="provider">Provider</label><select id="provider"></select>
+          <label for="model">Vision model</label><input id="model" list="models" required placeholder="Choose or type a model ID" spellcheck="false"><datalist id="models"></datalist>
+          <label for="effort">Reasoning effort</label><select id="effort"></select>
+          <label for="api-key">API key <small>optional with environment variable</small></label><input id="api-key" type="password" autocomplete="off" spellcheck="false" aria-describedby="key-help">
+          <span class="field-hint" id="key-help"></span>
+        </div>
+      </div>
+      <div class="actions"><button class="secondary" id="save-settings" type="button">Save settings</button><button class="secondary" id="try-one" type="button">Try one image</button><button class="primary" id="run-all" type="submit">Annotate folder <span aria-hidden="true">→</span></button></div>
+    </form>
+  </section>
+  <section class="page wide" id="review" aria-labelledby="review-title" hidden>
+    <div class="page-head"><div><h1 id="review-title">Review keypoints</h1><p id="review-summary"></p></div><button class="secondary" id="go-export">Export labels <span aria-hidden="true">↗</span></button></div>
+    <div class="review-grid">
+      <section class="viewer panel" aria-label="Image editor">
+        <div class="viewer-head"><div class="frame-nav"><button class="icon-button" id="prev" aria-label="Previous frame" title="Previous frame (←)">←</button><label class="sr" for="frames">Current frame</label><select id="frames"></select><button class="icon-button" id="next" aria-label="Next frame" title="Next frame (→)">→</button></div><span id="frame-count" class="mono"></span></div>
+        <div id="viewport"><div id="scroll-space"><svg id="stage" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Image with editable keypoints">
+          <image id="frame-image" x="-0.5" y="-0.5" preserveAspectRatio="none"></image><g id="markers"></g></svg><p id="no-frame" hidden></p></div></div>
+        <div class="viewer-bar"><div class="tool-group"><button class="icon-button" id="zoom-out" aria-label="Zoom out">−</button><button id="zoom-fit" class="flat mono" title="Reset zoom to fit">Fit</button><button class="icon-button" id="zoom-in" aria-label="Zoom in">+</button><button id="pan" class="flat" aria-pressed="false" title="Drag to pan the zoomed image">Pan</button></div><label class="check"><input type="checkbox" id="show-names" checked>Show names</label><span class="mono" id="dimensions"></span></div>
+      </section>
+      <aside class="panel landmark-panel">
+        <div class="landmark-head"><h2>Keypoints</h2><span id="point-count" class="mono"></span></div>
+        <p class="field-hint">Select a landmark to place it. Drag a point to adjust it.</p>
+        <div id="point-list" aria-label="Keypoints"></div>
+        <div class="point-tools"><button id="invisible" class="secondary">Mark invisible</button><span id="save-status" role="status"></span></div>
+        <label class="check attention"><input type="checkbox" id="attention">Only frames with missing or invalid points</label>
+        <button class="primary" id="accept" aria-keyshortcuts="A Enter" title="Accept frame (A or Enter)">Accept &amp; next <kbd>A</kbd></button>
+        <button class="secondary" id="draft-frame" hidden>Annotate this frame</button>
+      </aside>
+    </div>
+  </section>
+  <section class="page" id="export" aria-labelledby="export-title" hidden>
+    <div class="page-head"><div><h1 id="export-title">Export labels</h1><p>Write the latest keypoint positions and source images to a training project.</p></div></div>
+    <form class="panel export-panel" id="export-form">
+      <fieldset><legend>Frames to include</legend><label class="radio-row"><input type="radio" name="scope" value="all" checked> All annotated frames <span id="all-count" class="count"></span></label><label class="radio-row"><input type="radio" name="scope" value="reviewed"> Reviewed frames only <span id="reviewed-count" class="count"></span></label></fieldset>
+      <fieldset><legend>Export format</legend><div class="formats"><label class="format"><input type="radio" name="format" value="sleap" checked><span><b>SLEAP</b><small>Editable .slp file with embedded images</small></span></label><label class="format"><input type="radio" name="format" value="deeplabcut"><span><b>DeepLabCut</b><small>Project with config.yaml, images, CSV and HDF5</small></span></label></div></fieldset>
+      <div class="export-foot"><p id="export-count"></p><button id="export-submit" class="primary" type="submit">Export labels <span aria-hidden="true">↗</span></button></div>
+      <div id="export-result" class="result" role="status" hidden></div>
+    </form>
+  </section>
+  <div id="notice" role="status" hidden></div>
+</main>
+</body></html>

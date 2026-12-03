@@ -1,0 +1,41 @@
+"""Shared point protocol. Every model sees the same keypoint and visibility rules."""
+
+import json
+
+from .schema import COORDINATES, VISIBILITY
+
+
+def object_schema(fields):
+    return {"type": "object", "properties": fields, "required": list(fields), "additionalProperties": False}
+
+
+def protocol(image_id, instance_id, animal, target, definitions, transform, *, instructions, shared_schema):
+    width, height = transform["sent_size"]
+    unit = COORDINATES[transform["coordinates"]]
+    if unit is None:
+        grid = f"pixel centers, x=0..{width - 1} and y=0..{height - 1}"
+    else:
+        grid = f"a normalized scale of 0..{unit} on each axis, spanning the first and last pixel centers"
+    nullable = {"type": ["number", "null"]}
+    point = object_schema({"x": nullable, "y": nullable, "visibility": {"type": "string", "enum": list(VISIBILITY)},
+                           "confidence": nullable})
+    # One shared definition keeps Claude's nullable fields within its strict schema limits.
+    point_type = {"$ref": "#/$defs/landmark"} if shared_schema else point
+    schema = object_schema({"image": {"type": "string"}, "instance_id": {"type": "string"},
+                            "keypoints": object_schema(dict.fromkeys(definitions, point_type))})
+    if shared_schema:
+        schema["$defs"] = {"landmark": point}
+    prompt = (
+        f"Locate the requested landmarks on one {animal} in this {width} by {height} image. "
+        f"Target: {target or 'the subject specified by the researcher'}.\n"
+        f"Researcher's annotation instructions:\n{instructions}\n"
+        f"Ordered landmark definitions: {json.dumps(definitions, ensure_ascii=False)}.\n"
+        "Anatomical left and right are the subject's own. For an ambiguous identity, mark points unknown. "
+        f"Return locations using {grid}. The origin is the top left; x increases rightward, y downward. "
+        "Mark a visible landmark visible, a hidden landmark occluded, an out-of-view landmark invisible, "
+        "and an ambiguous one unknown. Give null x and y unless visible. "
+        "Include confidence from 0 to 1 if available, otherwise null. "
+        f"Return one JSON object with image={json.dumps(image_id)}, instance_id={json.dumps(instance_id)}, "
+        "and keypoints mapping each exact landmark name to its x, y, visibility, and confidence."
+    )
+    return prompt, schema
