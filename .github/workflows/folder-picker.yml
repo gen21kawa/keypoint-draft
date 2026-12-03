@@ -6,6 +6,7 @@ on:
       - 'src/keypoint_draft/**'
       - 'tests/test_*folder*.py'
       - 'tests/test_native_route.py'
+      - 'tests/windows_picker_smoke.py'
       - 'pyproject.toml'
       - '.github/workflows/folder-picker.yml'
   pull_request:
@@ -13,6 +14,7 @@ on:
       - 'src/keypoint_draft/**'
       - 'tests/test_*folder*.py'
       - 'tests/test_native_route.py'
+      - 'tests/windows_picker_smoke.py'
       - 'pyproject.toml'
       - '.github/workflows/folder-picker.yml'
 
@@ -55,33 +57,5 @@ jobs:
 
       - name: Open and cancel a real Windows picker
         if: runner.os == 'Windows'
-        timeout-minutes: 1
-        shell: powershell
-        run: |
-          $ErrorActionPreference = 'Stop'
-          Add-Type -AssemblyName System.Windows.Forms
-          Add-Type @'
-          using System;
-          using System.Runtime.InteropServices;
-          public static class PickerWindow {
-              [DllImport("user32.dll")] public static extern IntPtr GetLastActivePopup(IntPtr window);
-              [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint msg, IntPtr w, IntPtr l);
-          }
-          '@
-          $env:KEYPOINT_DRAFT_PICKER_START = (Get-Location).Path
-          $script:closedPicker = $false
-          $timer = [System.Windows.Forms.Timer]::new()
-          $timer.Interval = 200
-          $timer.Add_Tick({
-              $form = [System.Windows.Forms.Application]::OpenForms | Select-Object -First 1
-              if ($null -eq $form) { return }
-              $popup = [PickerWindow]::GetLastActivePopup($form.Handle)
-              if ($popup -ne [IntPtr]::Zero -and $popup -ne $form.Handle) {
-                  $script:closedPicker = [PickerWindow]::PostMessage($popup, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
-                  $timer.Stop()
-              }
-          })
-          $script = (python -c "from keypoint_draft.native_folder import _WINDOWS_PICKER; print(_WINDOWS_PICKER)") -join [Environment]::NewLine
-          $timer.Start()
-          try { & ([ScriptBlock]::Create($script)) } finally { $timer.Dispose() }
-          if (-not $script:closedPicker) { throw 'Expected the system folder picker to appear.' }
+        timeout-minutes: 2
+        run: python tests/windows_picker_smoke.py
