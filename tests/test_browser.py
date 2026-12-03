@@ -21,6 +21,9 @@ class BrowserTests(unittest.TestCase):
         self.browser = driver.chromium.launch(channel=os.environ.get("KEYPOINT_DRAFT_BROWSER_CHANNEL") or None)
         self.addCleanup(self.browser.close)
         self.page = self.browser.new_page(viewport={"width": 1350, "height": 950})
+        # Keep release checks offline, even when provider credentials are configured on the machine.
+        # Catalog-specific tests register their own model list responses.
+        self.page.route("**/api/models", lambda route: route.abort())
         self.page.set_default_timeout(10000)
         self.errors = []
         self.page.on("pageerror", lambda error: self.errors.append(str(error)))

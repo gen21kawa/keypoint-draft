@@ -6,6 +6,10 @@ const palette = ['#52bb94', '#ee976a', '#80a2e2', '#e5c867', '#b99cde', '#70c3d1
 const views = ['setup', 'review', 'export'];
 let state = {project: null, job: {}};
 let providers = [];
+let models = [];
+let modelRequest = 0;
+let requestedModels = false;
+let customModelChosen = false;
 let view = 'setup';
 let frame = null;
 let selected = null;
@@ -83,6 +87,7 @@ const itemList = () => (project()?.frames || []).filter(f => !$('attention').che
 const countText = (n, noun = 'frame') => `${n} ${noun}${n === 1 ? '' : 's'}`;
 
 function setView(next) {
+  const entering = view !== next;
   view = next;
   for (const id of views) $(id).hidden = id !== view;
   for (const tab of document.querySelectorAll('.nav')) {
@@ -92,6 +97,7 @@ function setView(next) {
     else tab.removeAttribute('aria-current');
   }
   if (view === 'review') requestAnimationFrame(layoutStage);
+  if (view === 'setup' && project() && (entering || !requestedModels)) void refreshModels();
   if (view === 'export') updateExport();
   window.scrollTo(0, 0);
 }
@@ -186,19 +192,64 @@ function provider() {
 
 function configureModel(value, effort) {
   const p = provider();
-  const model = $('model');
-  model.replaceChildren(...p.models.map(m => new Option(m.id, m.id)));
-  if (p.id !== 'mock') model.add(new Option('Custom model…', '__custom__'));
-  const id = value || p.models[0]?.id || '';
-  const custom = !p.models.some(m => m.id === id);
-  model.value = custom ? '__custom__' : id;
-  $('custom-model').value = custom ? id : '';
-  showCustomModel();
+  modelRequest++;
+  requestedModels = false;
+  models = p.models;
+  customModelChosen = false;
+  $('catalog-status').textContent = '';
+  $('refresh-models').hidden = p.id === 'mock';
+  const id = value || p.default_model || models[0]?.id || '';
+  $('custom-model').value = '';
+  renderModelOptions(id);
   $('model').disabled = p.id === 'mock';
   $('api-key').disabled = p.id === 'mock';
   $('key-help').textContent = p.env ?
-    `Use a session key or set ${p.env} before launching.` : 'The demo runs without a key.';
-  updateEfforts(effort);
+    `Use a session key or set ${p.env} before launching. After entering a key, choose Refresh models.` : 'The demo runs without a key.';
+  updateEfforts(effort, true);
+}
+
+function renderModelOptions(id) {
+  const menu = $('model');
+  menu.replaceChildren(...models.map(m => {
+    const date = Number.isFinite(m.released) ? new Date(m.released * 1000).toISOString().slice(0, 10) : '';
+    return new Option(date ? `${m.id} · ${date}` : m.id, m.id);
+  }));
+  if (provider().id !== 'mock') menu.add(new Option('Custom model…', '__custom__'));
+  if (customModelChosen || !models.some(m => m.id === id)) {
+    menu.value = '__custom__';
+    if (!customModelChosen) $('custom-model').value = id;
+  } else {
+    menu.value = id;
+  }
+  showCustomModel();
+}
+
+async function refreshModels(force = false) {
+  const p = provider();
+  if (p.id === 'mock') return;
+  const ticket = ++modelRequest;
+  const projectId = project().id;
+  requestedModels = true;
+  $('catalog-status').textContent = 'Loading available models…';
+  const body = {provider: p.id, force};
+  if (force && $('api-key').value.trim()) body.api_key = $('api-key').value.trim();
+  try {
+    const result = await request('/api/models', body);
+    if (ticket !== modelRequest || project()?.id !== projectId) return;
+    const id = selectedModelId();
+    const effort = $('effort').value;
+    models = result.models;
+    renderModelOptions(id);
+    updateEfforts(effort, true);
+    const ordering = models.every(m => m.released == null) ? 'Release dates unavailable.' :
+      models.some(m => m.released == null) ? 'Newest first, then undated models.' : 'Newest first.';
+    $('catalog-status').textContent = result.message || (result.source === 'fallback'
+      ? 'Showing bundled models.' : `${countText(models.length, 'model')}. ${ordering}`);
+  } catch {
+    if (ticket === modelRequest && project()?.id === projectId) {
+      $('catalog-status').textContent = 'Could not refresh the list. Try again or enter a custom model.';
+    }
+  }
 }
 
 function showCustomModel() {
@@ -212,13 +263,16 @@ function selectedModelId() {
   return $('model').value === '__custom__' ? $('custom-model').value.trim() : $('model').value;
 }
 
-function updateEfforts(current) {
+function updateEfforts(current, keepSelection = false) {
   const p = provider();
-  const known = p.models.find(m => m.id === selectedModelId());
-  const levels = known ? known.efforts : p.efforts;
-  $('effort').replaceChildren(new Option('Provider default', ''), ...levels.map(e => new Option(e, e)));
-  $('effort').value = levels.includes(current) ? current : '';
-  $('effort').disabled = levels.length === 0;
+  const id = selectedModelId();
+  const levels = models.find(m => m.id === id)?.efforts ?? p.models.find(m => m.id === id)?.efforts ?? p.efforts;
+  const menu = $('effort');
+  menu.replaceChildren(new Option('Provider default', ''), ...levels.map(e => new Option(e, e)));
+  if (keepSelection && current && !levels.includes(current)) menu.add(new Option(`${current} (current setting)`, current));
+  menu.value = current || '';
+  if (menu.selectedIndex === -1) menu.value = '';
+  menu.disabled = menu.length === 1;
 }
 
 async function saveSettings() {
@@ -693,13 +747,15 @@ $('skeleton-file').onchange = event => {
   event.target.value = '';
   if (file) void act(() => importSkeleton(file));
 };
-$('provider').onchange = () => { $('api-key').value = ''; configureModel(); };
+$('provider').onchange = () => { $('api-key').value = ''; configureModel(); void refreshModels(); };
+$('refresh-models').onclick = () => { void refreshModels(true); };
 $('model').onchange = () => {
+  customModelChosen = $('model').value === '__custom__';
   showCustomModel();
   updateEfforts($('effort').value);
   if (!$('custom-model').disabled) $('custom-model').focus();
 };
-$('custom-model').oninput = () => updateEfforts($('effort').value);
+$('custom-model').oninput = () => { customModelChosen = true; updateEfforts($('effort').value); };
 $('save-settings').onclick = () => act(async () => { await saveSettings(); notice('Settings saved.'); });
 $('settings').onsubmit = e => { e.preventDefault(); void act(startAnnotation); };
 $('run-model').onclick = () => act(runModel);
@@ -741,4 +797,5 @@ void act(async () => {
   providers = catalog;
   applyState(data);
   if (project()?.counts.all) await go('review');
+  else if (project()) setView('setup');
 });

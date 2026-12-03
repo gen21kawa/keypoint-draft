@@ -7,7 +7,7 @@ Draft image landmarks with a vision-language model, correct them in a local brow
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/) once, then run this command on macOS, Windows, or Linux:
 
 ```sh
-uvx --python 3.12 --from https://github.com/gen21kawa/keypoint-draft/archive/refs/tags/v0.2.0.zip keypoint-draft
+uvx --python 3.12 --from https://github.com/gen21kawa/keypoint-draft/archive/refs/tags/v0.2.1.zip keypoint-draft
 ```
 
 Your default browser opens the editor. The first launch downloads Python and the required libraries. Choose **Try demo** to review four mouse drawings and export labels without an API key. Keep the terminal open while working. Press Ctrl+C there to exit.
@@ -21,7 +21,8 @@ From a source checkout, use `uv run --python 3.12 keypoint-draft`. Add `--no-bro
 1. Click **Open folder** and select the directory containing your still images in your Mac, Windows, or Linux system folder chooser. **Browse…** lets you select another folder. On Linux, the editor uses Zenity or KDialog when available. The in-app chooser also works on systems without a desktop dialog. You can always paste a path and press Enter. Use one named target per frame, for example the white mouse in a cage with two mice. Supply single-frame images saved in their display orientation. Subfolders can contain images with the same filename.
 2. Describe the target and give annotation instructions such as “Use the animal’s own left and right.” Enter one keypoint per line. A definition after a colon can distinguish sites such as `left_ear: center of the anatomical left ear base`.
    You can also choose **Import skeleton…** and open a SLEAP skeleton (JSON or YAML), a small SLEAP labels file (`.slp`), or a DeepLabCut project’s `config.yaml`. The editor imports the landmark order and body connections from one skeleton. Review or edit the names and definitions before starting. Connections appear between placed points and are included in both exports. The file limit is 2 MiB for JSON/YAML and 32 MiB for SLP. For larger labels files, export the skeleton separately from SLEAP.
-3. Choose a provider and a vision model from the list, or select **Custom model…** and enter the provider’s model ID. Set a reasoning effort or keep the provider default. Enter an API key in the masked field or set the provider’s environment variable before launching.
+3. Choose a provider. Setup loads its catalog of compatible vision models, newest first using the published creation or release date. Undated entries appear last. OpenAI, Gemini, and Claude need an API key to list models for your account. OpenRouter also offers a public list. To refresh with your account, paste a key in the masked field and click **Refresh models**, or set the environment variable before launching. Bundled choices are available offline. You can always select **Custom model…** and type an exact ID. Catalog lookups request model metadata only.
+   Select a reasoning effort or keep the provider default. Changing or refreshing the list preserves your selected model.
    **Estimate occluded keypoints** is off by default. Turn it on to let the model estimate an in-frame landmark from visible anatomy. The editor labels such points **Estimated**. Out-of-view landmarks and hidden landmarks the model cannot locate stay empty.
 4. Choose **Start annotation** to open the editor locally. Place landmarks by hand or click **Run model** on the displayed frame. Only that button can send an image and prompt to your chosen provider. Opening a folder, advancing, accepting, and exporting do not call a model. Repeating a run with matching settings reuses its result. Use **Change model** to return to Setup, then **Start annotation** to resume the same frame.
 5. In **Annotation**, drag a point, select a landmark and click to place it, or choose **Mark invisible**. Zoom in for precision. Use the arrow keys to move between frames and A to accept and advance. The missing-point filter helps you find frames that need attention.
@@ -35,6 +36,8 @@ From a source checkout, use `uv run --python 3.12 keypoint-draft`. Add `--no-bro
 | OpenRouter | `OPENROUTER_API_KEY` |
 
 The editor runs on the loopback interface. A key entered in the browser is held in memory for the local session. Project data and exports are stored beside the input folder under `<folder>.keypoint-draft/`. Reopen the same image folder to resume your project. Human corrections and model predictions are saved separately for each target. Switching models keeps existing annotations available for review and export.
+
+The menu uses the provider's account listing where available. OpenAI and Gemini omit some capability metadata, so the editor also uses documented model families to identify compatible models. For Gemini, the editor uses dated snapshots and Google's published release dates when available. [OpenAI model catalog](https://developers.openai.com/api/docs/models) · [Gemini release notes](https://ai.google.dev/gemini-api/docs/changelog) · [Claude Models API](https://platform.claude.com/docs/en/api/models/list) · [OpenRouter Models API](https://openrouter.ai/docs/api/api-reference/models/get-models)
 
 ## Export compatibility
 

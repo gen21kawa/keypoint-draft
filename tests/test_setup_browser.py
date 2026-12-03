@@ -109,8 +109,8 @@ class SetupBrowserTests(unittest.TestCase):
         page.locator("#keypoints").fill(draft)
         page.locator("#provider").select_option("gemini")
         model = page.locator("#model")
-        preset = model.select_option(index=1)[0]
-        self.assertNotEqual(preset, "__custom__")
+        preset = "gemini-3.8-flash"
+        model.select_option(preset)
         page.locator("#effort").select_option("medium")
         estimate.check()
         self.start_annotation()
@@ -140,5 +140,97 @@ class SetupBrowserTests(unittest.TestCase):
         expect(estimate).not_to_be_checked()
         expect(page.locator("#keypoints")).to_have_value(draft)
         self.assertFalse(self.app.project()["frames"][0]["annotated"])
+        self.assertEqual(self.model_requests, [])
+        self.assertEqual(self.app.errors, [])
+
+    def test_refresh_lists_account_models_in_order_and_preserves_manual_entries(self):
+        from playwright.sync_api import expect
+
+        page = self.page
+        menu = page.locator("#model")
+        effort = page.locator("#effort")
+        custom = page.locator("#custom-model")
+        default = self.app.project()["config"]["model"]
+        choices = [
+            {"id": "new-vision", "released": 1767139200, "efforts": ["low", "medium"]},
+            {"id": "old-vision", "released": 1704067200, "efforts": []},
+            {"id": "undated-vision", "released": None, "efforts": []},
+        ]
+        calls = []
+
+        def catalog(route):
+            calls.append(route.request.post_data_json)
+            route.fulfill(json={"source": "live", "models": choices})
+
+        page.route("**/api/models", catalog)
+        refresh = page.get_by_role("button", name="Refresh models")
+        page.locator("#api-key").fill("synthetic-key")
+        self.assertEqual(calls, [])
+        refresh.click()
+        expect(menu.locator("option")).to_have_text([
+            "new-vision · 2025-12-31", "old-vision · 2024-01-01", "undated-vision", "Custom model…",
+        ])
+        self.assertEqual(calls, [{"provider": "openai", "force": True, "api_key": "synthetic-key"}])
+        expect(custom).to_have_value(default)
+        menu.select_option("new-vision")
+        effort.select_option("medium")
+        refresh.click()
+        expect(menu).to_have_value("new-vision")
+        expect(effort).to_have_value("medium")
+        menu.select_option("__custom__")
+        custom.fill("private-vision")
+        choices.insert(0, {"id": "private-vision", "efforts": ["low"]})
+        refresh.click()
+        expect(menu.locator("option").first).to_have_attribute("value", "private-vision")
+        expect(menu).to_have_value("__custom__")
+        expect(custom).to_have_value("private-vision")
+        self.start_annotation()
+        expect(page.locator("#active-model")).to_contain_text("private-vision")
+        page.reload()
+        expect(menu).to_have_value("private-vision")
+        self.assertEqual(calls[-1], {"provider": "openai", "force": False})
+        self.assertEqual(self.model_requests, [])
+        self.assertEqual(self.app.errors, [])
+
+    def test_slow_catalog_cannot_replace_another_provider_or_erase_a_typed_id(self):
+        from playwright.sync_api import expect
+
+        page = self.page
+        pending = []
+        calls = []
+
+        def catalog(route):
+            body = route.request.post_data_json
+            calls.append(body)
+            if body["provider"] == "anthropic" or body.get("force"):
+                pending.append(route)
+            else:
+                route.fulfill(json={"source": "fallback", "models": [], "message": "Enter a key to load this list."})
+
+        page.route("**/api/models", catalog)
+        provider = page.locator("#provider")
+        menu = page.locator("#model")
+        custom = page.locator("#custom-model")
+        status = page.locator("#catalog-status")
+        with page.expect_request("**/api/models"):
+            provider.select_option("anthropic")
+        provider.select_option("gemini")
+        expect(status).to_have_text("Enter a key to load this list.")
+        pending.pop().fulfill(json={"source": "live", "models": [{"id": "wrong-provider"}]})
+        expect(menu.locator("option")).to_have_text(["Custom model…"])
+        custom.fill("my-gemini-model")
+        with page.expect_request("**/api/models"):
+            page.get_by_role("button", name="Refresh models").click()
+        custom.fill("still-editing-gemini")
+        pending.pop().abort()
+        expect(status).to_contain_text("Could not refresh")
+        expect(custom).to_have_value("still-editing-gemini")
+        expect(provider).to_have_value("gemini")
+        before_demo = len(calls)
+        page.get_by_role("button", name="Try demo").click()
+        page.get_by_role("button", name="Setup", exact=True).click()
+        expect(provider).to_have_value("mock")
+        expect(page.get_by_role("button", name="Refresh models")).to_be_hidden()
+        self.assertEqual(len(calls), before_demo)
         self.assertEqual(self.model_requests, [])
         self.assertEqual(self.app.errors, [])

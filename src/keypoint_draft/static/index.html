@@ -62,7 +62,9 @@
         <div class="panel config-panel">
           <h3>Model connection</h3>
           <label for="provider">Provider</label><select id="provider"></select>
-          <label for="model">Vision model</label><select id="model" required></select>
+          <div class="model-heading"><label for="model">Vision model</label><button class="flat" type="button" id="refresh-models">Refresh models</button></div>
+          <select id="model" required aria-describedby="catalog-status"></select>
+          <span class="field-hint" id="catalog-status" role="status"></span>
           <div id="custom-model-field" hidden><label for="custom-model">Custom vision model ID</label><input id="custom-model" type="text" spellcheck="false" autocomplete="off" placeholder="Enter the provider’s model ID"></div>
           <label for="effort">Reasoning effort</label><select id="effort"></select>
           <label for="api-key">API key <small>optional with environment variable</small></label><input id="api-key" type="password" autocomplete="off" spellcheck="false" aria-describedby="key-help">
