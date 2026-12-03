@@ -54,6 +54,9 @@ def clean_config(data, *, demo):
     names = [p["name"] for p in points]
     names_and_definitions(names)
     edges = validate_edges(data.get("edges", []), names)
+    estimate_occluded = data.get("estimate_occluded", False)
+    if not isinstance(estimate_occluded, bool):
+        raise ValueError("Choose whether to estimate occluded keypoints.")
     provider, model, effort = field("provider"), field("model"), data.get("effort") or None
     if effort is not None and not isinstance(effort, str):
         raise ValueError("Choose a supported reasoning effort.")
@@ -67,6 +70,7 @@ def clean_config(data, *, demo):
         "provider": provider, "model": model, "effort": effort,
         "keypoints": [{"name": name, "definition": p.get("definition", "").strip()} for name, p in zip(names, points)],
         **({"edges": edges} if edges else {}),
+        **({"estimate_occluded": True} if estimate_occluded else {}),
     }
 
 

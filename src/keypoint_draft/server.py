@@ -216,7 +216,8 @@ def create_app(*, demo_dir=None):
                                    api_key=key, cache_dir=active.directory / "cache")
                 definitions = {p["name"]: p["definition"] for p in config["keypoints"]}
                 labels = engine.annotate([path], animal=config["target"], keypoints=definitions,
-                                         instructions=config["prompt"], image_root=active.root)
+                                         instructions=config["prompt"], image_root=active.root,
+                                         estimate_occluded=config.get("estimate_occluded", False))
                 active.submit(frame_id, labels.records[0], config)
             with lock:
                 job["done"] = 1

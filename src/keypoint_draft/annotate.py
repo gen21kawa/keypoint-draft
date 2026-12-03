@@ -114,12 +114,14 @@ class Annotator:
         self.cache = Path(cache_dir)
 
     def annotate(self, images, animal, keypoints, *, image_root=None, target=None, instructions="",
-                 instance_id="animal_1", crop=None):
+                 instance_id="animal_1", crop=None, estimate_occluded=False):
         definitions = names_and_definitions(keypoints)
         if any(not isinstance(v, str) or not v.strip() for v in (animal, instance_id)):
             raise ValueError("The subject and instance ID must be non-empty strings.")
         if not isinstance(instructions, str):
             raise ValueError("The annotation prompt must be text.")
+        if not isinstance(estimate_occluded, bool):
+            raise ValueError("The occluded keypoint setting must be true or false.")
         root, paths = image_files(images, image_root)
         self.cache.mkdir(parents=True, exist_ok=True)
         records = []
@@ -129,7 +131,8 @@ class Annotator:
             shared_schema = self.provider == "anthropic" or (
                 self.provider == "openrouter" and self.model.startswith("anthropic/"))
             prompt, schema = protocol(image_id, instance_id, animal, target, definitions, transform,
-                                      instructions=instructions, shared_schema=shared_schema)
+                                      instructions=instructions, shared_schema=shared_schema,
+                                      estimate_occluded=estimate_occluded)
             context = {"provider": self.provider, "model": self.model, "reasoning_effort": self.effort,
                        "image": image_id, "image_sha256": digest, "sent_sha256": sha256(image_bytes),
                        "transform": transform, "prompt": prompt, "schema": schema}
@@ -146,13 +149,14 @@ class Annotator:
                         provider=self.provider, model=self.model, reasoning_effort=self.effort,
                         api_key=self.api_key, prompt=prompt, image_bytes=image_bytes, schema=schema,
                     )
-                points, status, _ = parse_points(text, definitions, image_id, instance_id, transform)
+                points, status, _ = parse_points(text, definitions, image_id, instance_id, transform,
+                                                 estimate_occluded=estimate_occluded)
                 width, height = transform["original_size"]
                 record = {"image": image_id, "width": width, "height": height,
                           "instances": [{"id": instance_id, "keypoints": points}],
                           "metadata": {**metadata, "provider": self.provider, "model": self.model,
                                        "reasoning_effort": self.effort, "cache_key": key,
-                                       "image_sha256": digest, "status": status}}
+                                       "image_sha256": digest, "status": status, "estimate_occluded": estimate_occluded}}
                 save_json(cache_file, record)
                 records.append(record)
         return Labels(records, root)

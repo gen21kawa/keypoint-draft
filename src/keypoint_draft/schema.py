@@ -67,7 +67,7 @@ def empty_point(reason):
     return {"x": None, "y": None, "visibility": "unknown", "valid": False, "error": reason}
 
 
-def normalize_point(point, transform):
+def normalize_point(point, transform, *, estimate_occluded=False):
     if not isinstance(point, dict) or not {"x", "y", "visibility"} <= point.keys():
         return empty_point("missing_fields")
     visibility = point["visibility"]
@@ -77,7 +77,8 @@ def normalize_point(point, transform):
     if confidence is not None and (not number(confidence) or not 0 <= confidence <= 1):
         return empty_point("invalid_confidence")
     x, y = point["x"], point["y"]
-    if visibility == "visible":
+    inferred = estimate_occluded and visibility == "occluded" and (x, y) != (None, None)
+    if visibility == "visible" or inferred:
         width, height = transform["sent_size"]
         unit = COORDINATES[transform["coordinates"]]
         xmax, ymax = (unit, unit) if unit else (width - 1, height - 1)
@@ -102,7 +103,7 @@ def normalize_point(point, transform):
     return result
 
 
-def parse_points(text, names, image_id, instance_id, transform):
+def parse_points(text, names, image_id, instance_id, transform, *, estimate_occluded=False):
     try:
         body = json_object(text)
         if body.get("image") != image_id or body.get("instance_id") != instance_id:
@@ -112,7 +113,7 @@ def parse_points(text, names, image_id, instance_id, transform):
             raise ValueError("unexpected_keypoints")
     except (ValueError, TypeError, AttributeError) as error:
         return {name: empty_point("invalid_response") for name in names}, "invalid_response", str(error)
-    points = {name: normalize_point(proposed[name], transform) if name in proposed
+    points = {name: normalize_point(proposed[name], transform, estimate_occluded=estimate_occluded) if name in proposed
               else empty_point("missing_keypoint") for name in names}
     status = "ok" if all(p["valid"] for p in points.values()) else "invalid_points"
     return points, status, None
@@ -165,7 +166,7 @@ class Labels:
                         raise ValueError(f"Invalid visibility/validity for {key}")
                     if confidence is not None and (not number(confidence) or not 0 <= confidence <= 1):
                         raise ValueError(f"Invalid confidence for {key}")
-                    if valid and vis == "visible":
+                    if valid and (vis == "visible" or (vis == "occluded" and xy != (None, None))):
                         if not all(map(number, xy)) or not (0 <= xy[0] <= w-1 and 0 <= xy[1] <= h-1):
                             raise ValueError(f"Out-of-bounds point {key} in {name}")
                     elif xy != (None, None) or (not valid and vis != "unknown"):

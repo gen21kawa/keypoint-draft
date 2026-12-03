@@ -152,10 +152,11 @@ function fillSettings() {
   formConfigId = project().config_id;
   $('target').value = config.target || '';
   $('prompt').value = config.prompt || '';
+  $('estimate-occluded').checked = config.estimate_occluded === true;
   $('keypoints').value = formatLandmarks(config.keypoints);
   formEdges = config.edges || [];
   $('provider').replaceChildren(...providers.map(p => new Option(p.name, p.id)));
-  if (config.provider === 'mock') $('provider').append(new Option('Offline demo', 'mock'));
+  if (project().demo) $('provider').append(new Option('Offline demo', 'mock'));
   $('provider').value = config.provider;
   configureModel(config.model, config.effort);
 }
@@ -185,8 +186,14 @@ function provider() {
 
 function configureModel(value, effort) {
   const p = provider();
-  $('models').replaceChildren(...p.models.map(m => new Option(m.id)));
-  $('model').value = value || p.models[0]?.id || '';
+  const model = $('model');
+  model.replaceChildren(...p.models.map(m => new Option(m.id, m.id)));
+  if (p.id !== 'mock') model.add(new Option('Custom model…', '__custom__'));
+  const id = value || p.models[0]?.id || '';
+  const custom = !p.models.some(m => m.id === id);
+  model.value = custom ? '__custom__' : id;
+  $('custom-model').value = custom ? id : '';
+  showCustomModel();
   $('model').disabled = p.id === 'mock';
   $('api-key').disabled = p.id === 'mock';
   $('key-help').textContent = p.env ?
@@ -194,9 +201,20 @@ function configureModel(value, effort) {
   updateEfforts(effort);
 }
 
+function showCustomModel() {
+  const custom = $('model').value === '__custom__';
+  $('custom-model-field').hidden = !custom;
+  $('custom-model').disabled = !custom;
+  $('custom-model').required = custom;
+}
+
+function selectedModelId() {
+  return $('model').value === '__custom__' ? $('custom-model').value.trim() : $('model').value;
+}
+
 function updateEfforts(current) {
   const p = provider();
-  const known = p.models.find(m => m.id === $('model').value.trim());
+  const known = p.models.find(m => m.id === selectedModelId());
   const levels = known ? known.efforts : p.efforts;
   $('effort').replaceChildren(new Option('Provider default', ''), ...levels.map(e => new Option(e, e)));
   $('effort').value = levels.includes(current) ? current : '';
@@ -210,7 +228,8 @@ async function saveSettings() {
   const names = new Set(keypoints.map(k => k.name));
   const edges = formEdges.filter(([a, b]) => names.has(a) && names.has(b));
   const config = {target: $('target').value.trim(), prompt: $('prompt').value.trim(), keypoints, edges,
-    provider: $('provider').value, model: $('model').value.trim(), effort: $('effort').value || null};
+    provider: $('provider').value, model: selectedModelId(), effort: $('effort').value || null,
+    estimate_occluded: $('estimate-occluded').checked};
   const body = {project_id: project().id, config_id: formConfigId, config};
   if ($('api-key').value.trim()) body.api_key = $('api-key').value.trim();
   applyState(await request('/api/settings', body));
@@ -477,7 +496,7 @@ function renderList() {
     title.textContent = name;
     const status = document.createElement('small');
     status.className = 'point-state';
-    status.textContent = !frame.annotated ? 'Pending' : !point.valid ? 'Invalid' : hasXY(point) ? 'Placed' :
+    status.textContent = !frame.annotated ? 'Pending' : !point.valid ? 'Invalid' : hasXY(point) ? (point.visibility === 'occluded' ? 'Estimated' : 'Placed') :
       point.visibility === 'unknown' ? 'Missing' : point.visibility;
     button.append(dot, title, status);
     return button;
@@ -675,7 +694,12 @@ $('skeleton-file').onchange = event => {
   if (file) void act(() => importSkeleton(file));
 };
 $('provider').onchange = () => { $('api-key').value = ''; configureModel(); };
-$('model').oninput = () => updateEfforts($('effort').value);
+$('model').onchange = () => {
+  showCustomModel();
+  updateEfforts($('effort').value);
+  if (!$('custom-model').disabled) $('custom-model').focus();
+};
+$('custom-model').oninput = () => updateEfforts($('effort').value);
 $('save-settings').onclick = () => act(async () => { await saveSettings(); notice('Settings saved.'); });
 $('settings').onsubmit = e => { e.preventDefault(); void act(startAnnotation); };
 $('run-model').onclick = () => act(runModel);

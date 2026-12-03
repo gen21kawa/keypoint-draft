@@ -49,6 +49,8 @@
           <h3>Subject and landmarks</h3>
           <label for="target">Target</label><input id="target" type="text" required placeholder="White mouse">
           <label for="prompt">Annotation prompt</label><textarea id="prompt" rows="3" placeholder="Use the animal’s own left and right."></textarea>
+          <label class="check" for="estimate-occluded"><input type="checkbox" id="estimate-occluded" aria-describedby="occlusion-help">Estimate occluded keypoints</label>
+          <span class="field-hint" id="occlusion-help">Allow the model to estimate a hidden landmark when its position can be inferred. Off by default.</span>
           <label for="keypoints">Keypoints</label><span class="field-hint" id="kp-help">One per line. Add an optional definition after a colon.</span>
           <textarea id="keypoints" rows="5" required spellcheck="false" aria-describedby="kp-help" placeholder="nose: Tip of the snout&#10;left_ear&#10;right_ear"></textarea>
           <div class="skeleton-import">
@@ -60,7 +62,8 @@
         <div class="panel config-panel">
           <h3>Model connection</h3>
           <label for="provider">Provider</label><select id="provider"></select>
-          <label for="model">Vision model</label><input id="model" list="models" required placeholder="Choose or type a model ID" spellcheck="false"><datalist id="models"></datalist>
+          <label for="model">Vision model</label><select id="model" required></select>
+          <div id="custom-model-field" hidden><label for="custom-model">Custom vision model ID</label><input id="custom-model" type="text" spellcheck="false" autocomplete="off" placeholder="Enter the provider’s model ID"></div>
           <label for="effort">Reasoning effort</label><select id="effort"></select>
           <label for="api-key">API key <small>optional with environment variable</small></label><input id="api-key" type="password" autocomplete="off" spellcheck="false" aria-describedby="key-help">
           <span class="field-hint" id="key-help"></span>

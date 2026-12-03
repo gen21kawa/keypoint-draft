@@ -9,7 +9,8 @@ def object_schema(fields):
     return {"type": "object", "properties": fields, "required": list(fields), "additionalProperties": False}
 
 
-def protocol(image_id, instance_id, animal, target, definitions, transform, *, instructions, shared_schema):
+def protocol(image_id, instance_id, animal, target, definitions, transform, *, instructions, shared_schema,
+             estimate_occluded=False):
     width, height = transform["sent_size"]
     unit = COORDINATES[transform["coordinates"]]
     if unit is None:
@@ -25,6 +26,13 @@ def protocol(image_id, instance_id, animal, target, definitions, transform, *, i
                             "keypoints": object_schema(dict.fromkeys(definitions, point_type))})
     if shared_schema:
         schema["$defs"] = {"landmark": point}
+    visibility_rule = "Give null x and y unless visible."
+    if estimate_occluded:
+        visibility_rule = (
+            "For an occluded landmark inside the frame, estimate x and y from visible anatomy when possible, "
+            "keeping its visibility occluded. Give null x and y when its position cannot be inferred. "
+            "Always give null x and y for invisible or unknown landmarks."
+        )
     prompt = (
         f"Locate the requested landmarks on one {animal} in this {width} by {height} image. "
         f"Target: {target or 'the subject specified by the researcher'}.\n"
@@ -33,7 +41,7 @@ def protocol(image_id, instance_id, animal, target, definitions, transform, *, i
         "Anatomical left and right are the subject's own. For an ambiguous identity, mark points unknown. "
         f"Return locations using {grid}. The origin is the top left; x increases rightward, y downward. "
         "Mark a visible landmark visible, a hidden landmark occluded, an out-of-view landmark invisible, "
-        "and an ambiguous one unknown. Give null x and y unless visible. "
+        f"and an ambiguous one unknown. {visibility_rule} "
         "Include confidence from 0 to 1 if available, otherwise null. "
         f"Return one JSON object with image={json.dumps(image_id)}, instance_id={json.dumps(instance_id)}, "
         "and keypoints mapping each exact landmark name to its x, y, visibility, and confidence."
