@@ -27,10 +27,13 @@
       <section class="panel folder-panel">
         <span class="folder-icon" aria-hidden="true"></span>
         <h2>Open an image folder</h2>
-        <p>Paste a local folder path to create a project or reopen your saved work.</p>
+        <p>Choose a folder on this computer or paste its path.</p>
         <form id="open-form">
           <label for="image-dir">Image folder path</label>
-          <input id="image-dir" type="text" required placeholder="/path/to/your/images" spellcheck="false" autocomplete="off">
+          <div class="path-row">
+            <input id="image-dir" type="text" placeholder="/path/to/your/images" spellcheck="false" autocomplete="off">
+            <button class="secondary" type="button" id="browse-btn" aria-haspopup="dialog">Browse…</button>
+          </div>
           <button class="primary" type="submit" id="open-btn">Open folder <span aria-hidden="true">→</span></button>
         </form>
       </section>
@@ -92,4 +95,24 @@
   </section>
   <div id="notice" role="status" hidden></div>
 </main>
+<dialog id="folder-picker" aria-labelledby="folder-title">
+  <h2 id="folder-title" tabindex="-1" autofocus>Choose an image folder</h2>
+  <div id="folder-controls">
+    <form id="folder-path-form">
+      <label for="folder-path">Current folder</label>
+      <div class="path-row"><input id="folder-path" type="text" spellcheck="false" autocomplete="off"><button class="secondary" type="submit" id="folder-go">Go</button></div>
+    </form>
+    <div class="folder-toolbar">
+      <button class="secondary" type="button" id="folder-up" disabled>↑ Up one level</button>
+      <label class="sr" for="folder-location">Go to a location</label>
+      <select id="folder-location"><option value="" disabled selected>Go to location…</option><option value="~">Home</option></select>
+    </div>
+    <div id="folder-list" aria-label="Subfolders" tabindex="-1"></div>
+  </div>
+  <p id="folder-status" role="status"></p>
+  <div class="folder-footer">
+    <button class="secondary" type="button" id="cancel-folder">Cancel</button>
+    <button class="primary" type="button" id="choose-folder" disabled>Use this folder</button>
+  </div>
+</dialog>
 </body></html>

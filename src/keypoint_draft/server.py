@@ -12,6 +12,7 @@ from flask import Flask, jsonify, request, send_file
 from PIL import Image
 
 from .annotate import Annotator
+from .folders import list_folders
 from .project import Conflict, Project, open_demo, signature
 from .providers import provider_catalog
 
@@ -97,6 +98,10 @@ def create_app(*, demo_dir=None):
     @app.get("/api/providers")
     def providers():
         return jsonify(provider_catalog())
+
+    @app.get("/api/folders")
+    def browse_folders():
+        return jsonify(list_folders(request.args.get("path")))
 
     @app.get("/api/state")
     def read_state():

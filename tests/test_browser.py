@@ -36,7 +36,10 @@ class BrowserTests(unittest.TestCase):
         self.addCleanup(self.stop_app, self.server)
         first_line = self.server.stdout.readline()
         self.assertIn("http://127.0.0.1:", first_line)
-        self.page.goto(first_line.split()[-1])
+        self.base_url = first_line.split()[-1]
+        self.page.goto(self.base_url)
+
+    def open_demo(self):
         self.page.locator("#demo").click()
         self.page.locator("#point-list button").first.wait_for()
 
@@ -54,16 +57,76 @@ class BrowserTests(unittest.TestCase):
         )
 
     def frame(self):
-        project = self.page.request.get(self.page.url.split("#")[0].rstrip("/") + "/api/state").json()["project"]
+        project = self.project()
         return self.page.request.get(
-            self.page.url.split("#")[0].rstrip("/") + f"/api/frame/{project['frames'][0]['id']}",
+            self.base_url + f"/api/frame/{project['frames'][0]['id']}",
             params={"project_id": project["id"]},
         ).json()
+
+    def project(self):
+        return self.page.request.get(self.base_url + "/api/state").json()["project"]
 
     def wait_for_save(self, action):
         with self.page.expect_response(lambda res: "/api/frame/" in res.url and res.request.method == "POST") as result:
             action()
         self.assertTrue(result.value.ok, result.value.text())
+
+    def test_open_folder_with_chooser_or_typed_path(self):
+        from PIL import Image
+        from playwright.sync_api import expect
+
+        page = self.page
+        parent = Path(self.temp.name).resolve()
+        chosen = parent / "Mouse & paw #2"
+        manual = parent / "Manually entered"
+        for folder in (chosen, manual):
+            folder.mkdir()
+            Image.new("RGB", (24, 16)).save(folder / "frame.png")
+
+        folder_input = page.locator("#image-dir")
+        chooser = page.get_by_role("dialog")
+        expect(folder_input).to_have_value("")
+        page.get_by_role("button", name="Open folder", exact=True).click()
+        expect(chooser).to_be_visible()
+        self.assertIsNone(self.project())
+
+        address = chooser.locator("#folder-path")
+        home = Path.home()
+        expect(address).to_have_value(str(home))
+        if chosen.is_relative_to(home):
+            current = home
+        else:
+            current = Path(chosen.anchor)
+            chooser.locator("#folder-location").select_option(str(current))
+            expect(address).to_have_value(str(current))
+        for name in chosen.relative_to(current).parts:
+            chooser.get_by_role("button", name=name, exact=True).click()
+            current = current / name
+            expect(address).to_have_value(str(current))
+        chooser.get_by_role("button", name="Use this folder", exact=True).click()
+        expect(chooser).to_be_hidden()
+        expect(folder_input).to_have_value(str(chosen))
+        expect(page.locator("#settings")).to_be_visible()
+        project = self.project()
+        self.assertEqual(Path(project["image_dir"]), chosen)
+        self.assertEqual([frame["name"] for frame in project["frames"]], ["frame.png"])
+
+        page.locator("#browse-btn").click()
+        expect(address).to_have_value(str(chosen))
+        chooser.locator("#folder-up").click()
+        expect(address).to_have_value(str(parent))
+        chooser.locator("#cancel-folder").click()
+        expect(chooser).to_be_hidden()
+        expect(folder_input).to_have_value(str(chosen))
+        self.assertEqual(self.project()["id"], project["id"])
+
+        folder_input.fill(str(manual))
+        with page.expect_response(lambda res: res.url.endswith("/api/open")) as opened:
+            folder_input.press("Enter")
+        self.assertTrue(opened.value.ok, opened.value.text())
+        expect(chooser).to_be_hidden()
+        self.assertEqual(Path(self.project()["image_dir"]), manual)
+        self.assertEqual(self.errors, [])
 
     def test_review_reopen_and_export(self):
         import numpy as np
@@ -71,6 +134,7 @@ class BrowserTests(unittest.TestCase):
         import sleap_io as sio
 
         page = self.page
+        self.open_demo()
         original = self.frame()
         nose = original["points"]["nose"]
         self.assertGreater(original["width"], original["height"])
@@ -93,6 +157,7 @@ class BrowserTests(unittest.TestCase):
 
         self.stop_app(self.server)
         self.start_app()
+        self.open_demo()
         reopened = self.frame()
         self.assertTrue(reopened["reviewed"])
         self.assertEqual(reopened["points"]["nose"], placed)

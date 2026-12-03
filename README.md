@@ -7,7 +7,7 @@ Draft image landmarks with a vision-language model, correct them in a local brow
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/) once, then run this command on macOS, Windows, or Linux:
 
 ```sh
-uvx --python 3.12 --from https://github.com/gen21kawa/keypoint-draft/archive/refs/tags/v0.1.0.zip keypoint-draft
+uvx --python 3.12 --from https://github.com/gen21kawa/keypoint-draft/archive/refs/tags/v0.1.1.zip keypoint-draft
 ```
 
 Your default browser opens the editor. The first launch downloads Python and the required libraries. Choose **Try demo** to review four mouse drawings and export labels without an API key. Keep the terminal open while working. Press Ctrl+C there to exit.
@@ -18,7 +18,7 @@ From a source checkout, use `uv run --python 3.12 keypoint-draft`. Add `--no-bro
 
 ## Annotate your images
 
-1. Open the folder containing your still images. Use one named target per frame, for example the white mouse in a cage with two mice. Supply single-frame images saved in their display orientation. Subfolders can contain images with the same filename.
+1. Click **Open folder**, browse to the directory containing your still images, and click **Use this folder**. You can also paste a path and press Enter. Use one named target per frame, for example the white mouse in a cage with two mice. Supply single-frame images saved in their display orientation. Subfolders can contain images with the same filename.
 2. Describe the target and give annotation instructions such as “Use the animal’s own left and right.” Enter one keypoint per line. A definition after a colon can distinguish sites such as `left_ear: center of the anatomical left ear base`.
 3. Choose a provider, a vision-capable model ID and a reasoning effort, or keep the provider default. Enter an API key in the masked field or set the provider’s environment variable before launching.
 4. Choose **Try one image** to inspect the overlay and refine the instructions. **Annotate folder** reuses completed requests with matching settings. Running a live annotation sends the selected image and prompt to the chosen provider and uses your API account.

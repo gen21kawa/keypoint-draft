@@ -17,6 +17,9 @@ let drag = null;
 let panMode = false;
 let imageReady = false;
 let pollTimer, noticeTimer;
+const picker = $('folder-picker');
+let currentFolder = null;
+let folderRequest = 0;
 
 async function request(path, body) {
   const options = body === undefined ? {} : {
@@ -126,7 +129,7 @@ function applyState(newState) {
 function syncActions() {
   const running = !!state.job?.running;
   for (const tab of document.querySelectorAll('.nav')) tab.disabled = tab.dataset.view !== 'setup' && !project();
-  for (const id of ['open-btn', 'demo', 'save-settings', 'try-one', 'run-all']) $(id).disabled = running;
+  for (const id of ['open-btn', 'browse-btn', 'demo', 'save-settings', 'try-one', 'run-all']) $(id).disabled = running;
   $('draft-frame').disabled = running || !frame;
   const index = itemList().findIndex(f => f.id === frame?.id);
   $('prev').disabled = index <= 0;
@@ -190,9 +193,9 @@ async function saveSettings() {
   dirty = false;
 }
 
-async function openProject(demo) {
-  const path = $('image-dir').value.trim();
+async function openProject(demo, path = $('image-dir').value.trim()) {
   const data = await request(demo ? '/api/demo' : '/api/open', demo ? {} : {image_dir: path});
+  if (picker.open) picker.close();
   applyState(data);
   fillSettings();
   dirty = false;
@@ -202,6 +205,71 @@ async function openProject(demo) {
   else {
     setView('setup');
     requestAnimationFrame(() => $('target').focus());
+  }
+}
+
+function folderMessage(message, problem = false) {
+  $('folder-status').textContent = message;
+  $('folder-status').classList.toggle('problem', problem);
+}
+
+async function listFolders(path, focusList = false) {
+  const ticket = ++folderRequest;
+  currentFolder = null;
+  $('choose-folder').disabled = true;
+  $('folder-up').disabled = true;
+  $('folder-list').replaceChildren();
+  $('folder-path').value = path || '';
+  folderMessage('Loading folders…');
+  try {
+    const result = await request('/api/folders' + (path ? '?path=' + encodeURIComponent(path) : ''));
+    if (!picker.open || ticket !== folderRequest) return;
+    currentFolder = result;
+    $('folder-path').value = result.path;
+    $('folder-up').disabled = !result.parent;
+    $('choose-folder').disabled = false;
+    const locations = $('folder-location');
+    locations.length = 1;
+    for (const location of result.locations) locations.add(new Option(location.name, location.path));
+    locations.selectedIndex = 0;
+    const rows = document.createDocumentFragment();
+    for (const folder of result.folders) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = folder.name;
+      button.setAttribute('aria-label', folder.name);
+      button.onclick = () => listFolders(folder.path, true);
+      rows.append(button);
+    }
+    $('folder-list').replaceChildren(rows);
+    folderMessage(result.folders.length ? '' : 'No subfolders here.');
+    if (focusList) ($('folder-list').firstElementChild || $('choose-folder')).focus();
+  } catch (error) {
+    if (picker.open && ticket === folderRequest) folderMessage(error.message, true);
+  }
+}
+
+function browseFolders() {
+  if (busy || state.job.running) return;
+  picker.showModal();
+  void listFolders($('image-dir').value.trim());
+}
+
+async function chooseFolder() {
+  if (!currentFolder) return;
+  const path = currentFolder.path;
+  $('folder-controls').inert = true;
+  $('cancel-folder').disabled = true;
+  $('choose-folder').disabled = true;
+  folderMessage('Opening folder…');
+  try {
+    await openProject(false, path);
+  } catch (error) {
+    folderMessage(error.message, true);
+  } finally {
+    $('folder-controls').inert = false;
+    $('cancel-folder').disabled = false;
+    $('choose-folder').disabled = false;
   }
 }
 
@@ -527,7 +595,19 @@ async function exportLabels() {
   } finally { $('export-submit').textContent = label; updateExport(); }
 }
 
-$('open-form').addEventListener('submit', e => { e.preventDefault(); void act(() => openProject(false)); });
+$('open-form').addEventListener('submit', e => {
+  e.preventDefault();
+  if ($('image-dir').value.trim()) void act(() => openProject(false));
+  else browseFolders();
+});
+$('browse-btn').onclick = browseFolders;
+$('folder-up').onclick = () => { if (currentFolder?.parent) void listFolders(currentFolder.parent, true); };
+$('folder-location').onchange = () => { void listFolders($('folder-location').value, true); };
+$('folder-path-form').onsubmit = e => { e.preventDefault(); void listFolders($('folder-path').value.trim(), true); };
+$('folder-path').oninput = () => { $('choose-folder').disabled = $('folder-path').value !== currentFolder?.path; };
+$('cancel-folder').onclick = () => picker.close();
+picker.addEventListener('cancel', event => { if ($('cancel-folder').disabled) event.preventDefault(); });
+$('choose-folder').onclick = () => act(chooseFolder);
 $('demo').onclick = () => act(() => openProject(true));
 $('settings').addEventListener('input', () => { dirty = true; });
 $('provider').onchange = () => { $('api-key').value = ''; configureModel(); };
