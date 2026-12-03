@@ -95,6 +95,13 @@
   </section>
   <div id="notice" role="status" hidden></div>
 </main>
+<dialog id="native-picker-wait" aria-labelledby="native-picker-title">
+  <h2 id="native-picker-title" tabindex="-1" autofocus>Choose a folder on your computer</h2>
+  <p role="status">Waiting for the system folder picker…</p>
+  <div class="folder-footer">
+    <button class="secondary" type="button" id="browse-in-app">Browse in the app</button>
+  </div>
+</dialog>
 <dialog id="folder-picker" aria-labelledby="folder-title">
   <h2 id="folder-title" tabindex="-1" autofocus>Choose an image folder</h2>
   <div id="folder-controls">

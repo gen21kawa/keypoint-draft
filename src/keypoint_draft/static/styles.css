@@ -178,9 +178,9 @@ legend { padding:0; margin-bottom:11px; }
 #pan[aria-pressed=true] { background:var(--soft); }
 #stage.pan-mode, #stage.pan-mode * { cursor:grab; }
 html[aria-busy=true] body { cursor:progress; }
-#folder-picker { width:min(520px,calc(100% - 28px)); max-height:calc(100% - 32px); margin:auto; padding:22px; overflow:auto; color:var(--ink); border:1px solid var(--line); border-radius:12px; background:var(--panel); box-shadow:0 20px 70px #17282035; }
-#folder-picker::backdrop { background:#15231dcc; }
-#folder-picker h2 { margin-bottom:16px; }
+#folder-picker, #native-picker-wait { width:min(520px,calc(100% - 28px)); max-height:calc(100% - 32px); margin:auto; padding:22px; overflow:auto; color:var(--ink); border:1px solid var(--line); border-radius:12px; background:var(--panel); box-shadow:0 20px 70px #17282035; }
+#folder-picker::backdrop, #native-picker-wait::backdrop { background:#15231dcc; }
+#folder-picker h2, #native-picker-wait h2 { margin-bottom:16px; }
 .folder-toolbar, .folder-footer { display:flex; gap:8px; align-items:center; }
 .folder-toolbar { margin:12px 0 8px; }
 .folder-toolbar .secondary, #folder-location { font-size:.86rem; min-height:34px; padding:5px 9px; }

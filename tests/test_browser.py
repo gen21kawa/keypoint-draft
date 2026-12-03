@@ -71,11 +71,79 @@ class BrowserTests(unittest.TestCase):
             action()
         self.assertTrue(result.value.ok, result.value.text())
 
-    def test_open_folder_with_chooser_or_typed_path(self):
+    def test_native_folder_selection_and_cancellation(self):
+        from PIL import Image
+        from playwright.sync_api import expect
+
+        chosen = Path(self.temp.name).resolve() / "Mäuse & paws #2"
+        chosen.mkdir()
+        Image.new("RGB", (24, 16)).save(chosen / "frame.png")
+        responses = iter(({"status": "selected", "path": str(chosen)}, {"status": "cancelled"}))
+        requests = []
+
+        def native_picker(route):
+            requests.append(route.request)
+            route.fulfill(json=next(responses))
+
+        self.page.route("**/api/folders/choose", native_picker)
+        folder_input = self.page.locator("#image-dir")
+        expect(folder_input).to_have_value("")
+        with self.page.expect_response(lambda res: res.url.endswith("/api/open")) as opened:
+            self.page.get_by_role("button", name="Open folder", exact=True).click()
+        self.assertTrue(opened.value.ok, opened.value.text())
+        expect(folder_input).to_have_value(str(chosen))
+        expect(self.page.locator("#settings")).to_be_visible()
+        project = self.project()
+        self.assertEqual(Path(project["image_dir"]), chosen)
+        self.assertEqual([frame["name"] for frame in project["frames"]], ["frame.png"])
+
+        with self.page.expect_response(lambda res: res.url.endswith("/api/folders/choose")):
+            self.page.locator("#browse-btn").click()
+        expect(self.page.locator("#native-picker-wait")).to_be_hidden()
+        expect(self.page.locator("#folder-picker")).to_be_hidden()
+        expect(folder_input).to_have_value(str(chosen))
+        self.assertEqual(self.project()["id"], project["id"])
+        self.assertEqual([req.method for req in requests], ["POST", "POST"])
+        self.assertEqual(requests[-1].post_data_json["initial"], str(chosen))
+        self.assertEqual(self.errors, [])
+
+    def test_switching_to_in_app_chooser_discards_late_native_result(self):
+        from playwright.sync_api import expect
+
+        page = self.page
+        native = []
+        project_opens = []
+        page.route("**/api/folders/choose", lambda route: native.append(route))
+        page.on("request", lambda req: project_opens.append(req) if req.url.endswith("/api/open") else None)
+
+        with page.expect_request(lambda req: req.url.endswith("/api/folders/choose")):
+            page.locator("#open-btn").click()
+        expect(page.locator("#native-picker-wait")).to_be_visible()
+        page.locator("#browse-in-app").click()
+        expect(page.locator("#folder-picker")).to_be_visible()
+        page.locator("#cancel-folder").click()
+
+        with page.expect_event("requestfinished", predicate=lambda req: req.url.endswith("/api/folders/choose")):
+            native[0].fulfill(json={"status": "selected", "path": self.temp.name})
+        # Allow the browser's response continuation to complete before checking that the form stayed put.
+        page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+        expect(page.locator("#image-dir")).to_have_value("")
+        self.assertEqual(project_opens, [])
+        self.assertIsNone(self.project())
+        self.assertEqual(self.errors, [])
+
+    def test_unavailable_native_picker_falls_back_or_accepts_typed_path(self):
         from PIL import Image
         from playwright.sync_api import expect
 
         page = self.page
+        picker_requests = []
+
+        def unavailable_picker(route):
+            picker_requests.append(route.request)
+            route.fulfill(json={"status": "unavailable"})
+
+        page.route("**/api/folders/choose", unavailable_picker)
         parent = Path(self.temp.name).resolve()
         chosen = parent / "Mouse & paw #2"
         manual = parent / "Manually entered"
@@ -84,7 +152,7 @@ class BrowserTests(unittest.TestCase):
             Image.new("RGB", (24, 16)).save(folder / "frame.png")
 
         folder_input = page.locator("#image-dir")
-        chooser = page.get_by_role("dialog")
+        chooser = page.locator("#folder-picker")
         expect(folder_input).to_have_value("")
         page.get_by_role("button", name="Open folder", exact=True).click()
         expect(chooser).to_be_visible()
@@ -126,6 +194,7 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(opened.value.ok, opened.value.text())
         expect(chooser).to_be_hidden()
         self.assertEqual(Path(self.project()["image_dir"]), manual)
+        self.assertEqual(len(picker_requests), 2)
         self.assertEqual(self.errors, [])
 
     def test_review_reopen_and_export(self):

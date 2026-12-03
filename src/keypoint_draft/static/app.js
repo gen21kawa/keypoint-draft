@@ -18,8 +18,10 @@ let panMode = false;
 let imageReady = false;
 let pollTimer, noticeTimer;
 const picker = $('folder-picker');
+const nativeWait = $('native-picker-wait');
 let currentFolder = null;
 let folderRequest = 0;
+let nativeRequest = 0;
 
 async function request(path, body) {
   const options = body === undefined ? {} : {
@@ -193,8 +195,10 @@ async function saveSettings() {
   dirty = false;
 }
 
-async function openProject(demo, path = $('image-dir').value.trim()) {
-  const data = await request(demo ? '/api/demo' : '/api/open', demo ? {} : {image_dir: path});
+async function openProject(demo, path = $('image-dir').value.trim(), previousProjectId = project()?.id ?? null) {
+  const data = await request(demo ? '/api/demo' : '/api/open', demo ? {} : {
+    image_dir: path, previous_project_id: previousProjectId
+  });
   if (picker.open) picker.close();
   applyState(data);
   fillSettings();
@@ -251,8 +255,29 @@ async function listFolders(path, focusList = false) {
 
 function browseFolders() {
   if (busy || state.job.running) return;
+  if (nativeWait.open) nativeWait.close();
   picker.showModal();
   void listFolders($('image-dir').value.trim());
+}
+
+async function chooseSystemFolder() {
+  if (busy || state.job.running || nativeWait.open || picker.open) return;
+  const ticket = ++nativeRequest;
+  const previousProjectId = project()?.id ?? null;
+  nativeWait.showModal();
+  try {
+    const result = await request('/api/folders/choose', {initial: $('image-dir').value.trim() || null});
+    // The researcher may already have dismissed the wait or switched to the in-app browser.
+    if (ticket !== nativeRequest || !nativeWait.open) return;
+    nativeWait.close();
+    if (result.status === 'unavailable') browseFolders();
+    if (result.status === 'selected') await act(() => openProject(false, result.path, previousProjectId));
+  } catch (error) {
+    if (ticket === nativeRequest && nativeWait.open) {
+      nativeWait.close();
+      showError(error);
+    }
+  }
 }
 
 async function chooseFolder() {
@@ -598,9 +623,10 @@ async function exportLabels() {
 $('open-form').addEventListener('submit', e => {
   e.preventDefault();
   if ($('image-dir').value.trim()) void act(() => openProject(false));
-  else browseFolders();
+  else void chooseSystemFolder();
 });
-$('browse-btn').onclick = browseFolders;
+$('browse-btn').onclick = chooseSystemFolder;
+$('browse-in-app').onclick = browseFolders;
 $('folder-up').onclick = () => { if (currentFolder?.parent) void listFolders(currentFolder.parent, true); };
 $('folder-location').onchange = () => { void listFolders($('folder-location').value, true); };
 $('folder-path-form').onsubmit = e => { e.preventDefault(); void listFolders($('folder-path').value.trim(), true); };

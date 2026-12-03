@@ -5,7 +5,7 @@ import sqlite3
 import subprocess
 from io import BytesIO
 from pathlib import Path
-from threading import RLock, Thread
+from threading import Lock, RLock, Thread
 from urllib.parse import urlsplit
 
 from flask import Flask, jsonify, request, send_file
@@ -13,6 +13,7 @@ from PIL import Image
 
 from .annotate import Annotator
 from .folders import list_folders
+from .native_folder import NativePickerUnavailable, choose_native_folder
 from .project import Conflict, Project, open_demo, signature
 from .providers import provider_catalog
 
@@ -23,6 +24,7 @@ def create_app(*, demo_dir=None):
     app.config["MAX_CONTENT_LENGTH"] = 1024 * 1024
     demo_home = Path(demo_dir or os.environ.get("KEYPOINT_DRAFT_DEMO_DIR") or Path.home() / ".keypoint-draft" / "demo")
     lock = RLock()
+    picker_lock = Lock()
     project = None
     keys = {}
     job = {"running": False, "done": 0, "total": 0, "error": None, "frame_id": None, "mode": None}
@@ -103,6 +105,26 @@ def create_app(*, demo_dir=None):
     def browse_folders():
         return jsonify(list_folders(request.args.get("path")))
 
+    @app.post("/api/folders/choose")
+    def system_folder():
+        initial = payload().get("initial")
+        if initial is not None and (not isinstance(initial, str) or "\x00" in initial):
+            raise ValueError("Provide an initial folder path as text.")
+        with lock:
+            idle()
+        # Other tabs and local requests remain usable while a desktop dialog is open.
+        if not picker_lock.acquire(blocking=False):
+            return jsonify(status="unavailable")
+        try:
+            path = choose_native_folder(initial)
+        except NativePickerUnavailable:
+            return jsonify(status="unavailable")
+        finally:
+            picker_lock.release()
+        if path is None:
+            return jsonify(status="cancelled")
+        return jsonify(status="selected", path=path)
+
     @app.get("/api/state")
     def read_state():
         return jsonify(state())
@@ -114,6 +136,8 @@ def create_app(*, demo_dir=None):
         data = payload()
         with lock:
             idle()
+            if "previous_project_id" in data and data["previous_project_id"] != (project.id if project else None):
+                raise Conflict("The active project changed. Choose the folder again.")
             if request.path == "/api/demo":
                 project = open_demo(demo_home)
             else:

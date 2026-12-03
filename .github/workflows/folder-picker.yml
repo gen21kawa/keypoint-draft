@@ -1,0 +1,87 @@
+name: Folder picker
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/keypoint_draft/**'
+      - 'tests/test_*folder*.py'
+      - 'tests/test_native_route.py'
+      - 'pyproject.toml'
+      - '.github/workflows/folder-picker.yml'
+  pull_request:
+    paths:
+      - 'src/keypoint_draft/**'
+      - 'tests/test_*folder*.py'
+      - 'tests/test_native_route.py'
+      - 'pyproject.toml'
+      - '.github/workflows/folder-picker.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  folder-picker:
+    name: Folder picker on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install .
+      - run: keypoint-draft --help
+      - run: python -m unittest discover -s tests -p "test_*folder*.py" -v
+      - run: python -m unittest discover -s tests -p "test_native_route.py" -v
+
+      - name: Open and cancel a real Linux picker
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq zenity xvfb xdotool xauth
+          timeout 45s xvfb-run -a bash -e <<'SH'
+          python -c 'from keypoint_draft.native_folder import choose_native_folder; assert choose_native_folder() is None' &
+          picker=$!
+          window=$(timeout 20s xdotool search --sync --onlyvisible --name '^Choose an image folder for Keypoint Draft$' | head -1)
+          test -n "$window"
+          xdotool windowfocus --sync "$window"
+          xdotool key Escape
+          wait "$picker"
+          SH
+
+      - name: Open and cancel a real Windows picker
+        if: runner.os == 'Windows'
+        timeout-minutes: 1
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class PickerWindow {
+              [DllImport("user32.dll")] public static extern IntPtr GetLastActivePopup(IntPtr window);
+              [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint msg, IntPtr w, IntPtr l);
+          }
+          '@
+          $env:KEYPOINT_DRAFT_PICKER_START = (Get-Location).Path
+          $script:closedPicker = $false
+          $timer = [System.Windows.Forms.Timer]::new()
+          $timer.Interval = 200
+          $timer.Add_Tick({
+              $form = [System.Windows.Forms.Application]::OpenForms | Select-Object -First 1
+              if ($null -eq $form) { return }
+              $popup = [PickerWindow]::GetLastActivePopup($form.Handle)
+              if ($popup -ne [IntPtr]::Zero -and $popup -ne $form.Handle) {
+                  $script:closedPicker = [PickerWindow]::PostMessage($popup, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
+                  $timer.Stop()
+              }
+          })
+          $script = (python -c "from keypoint_draft.native_folder import _WINDOWS_PICKER; print(_WINDOWS_PICKER)") -join [Environment]::NewLine
+          $timer.Start()
+          try { & ([ScriptBlock]::Create($script)) } finally { $timer.Dispose() }
+          if (-not $script:closedPicker) { throw 'Expected the system folder picker to appear.' }
