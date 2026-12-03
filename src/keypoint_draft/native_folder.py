@@ -83,11 +83,15 @@ def _choose(command, *, env=None, linux=False):
 def choose_native_folder(initial: str | None = None) -> str | None:
     """Return an existing absolute folder path, or None when the user cancels."""
     try:
-        start = Path(initial).expanduser().resolve() if initial else Path.home()
+        default = Path.home()
+    except RuntimeError:
+        default = Path.cwd()
+    try:
+        start = Path(initial).expanduser().resolve() if initial else default
         if not start.is_dir():
-            start = Path.home()
+            start = default
     except (ValueError, OSError, RuntimeError):
-        start = Path.home()
+        start = default
 
     if sys.platform == "darwin":
         return _choose(["/usr/bin/osascript", "-e", _MAC_PICKER, str(start)])

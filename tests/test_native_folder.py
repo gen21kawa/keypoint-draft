@@ -68,7 +68,7 @@ class NativeFolderTests(unittest.TestCase):
                     native.choose_native_folder()
 
     def test_headless_and_missing_tools(self):
-        with patch.object(native.sys, "platform", "linux"), patch.dict(os.environ, clear=True):
+        with patch.object(native.sys, "platform", "linux"), patch.dict(os.environ, DISPLAY="", WAYLAND_DISPLAY=""):
             with self.assertRaises(native.NativePickerUnavailable):
                 native.choose_native_folder()
             with patch.dict(os.environ, DISPLAY=":0"), patch.object(native.shutil, "which", return_value=None):
