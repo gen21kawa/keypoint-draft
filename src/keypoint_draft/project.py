@@ -11,7 +11,7 @@ from uuid import uuid4
 from PIL import Image
 
 from .annotate import image_files
-from .providers import provider_catalog, validate_model
+from .providers import DEFAULT_MODELS, validate_model
 from .skeleton import validate_edges
 from .schema import Labels, empty_point, image_path, names_and_definitions
 
@@ -29,10 +29,9 @@ def signature(config):
 
 
 def default_config():
-    provider = provider_catalog()[0]
     return {
         "target": "animal", "prompt": "Use the subject's own left and right.",
-        "provider": provider["id"], "model": provider["models"][0]["id"], "effort": None,
+        "provider": "openai", "model": DEFAULT_MODELS["openai"], "effort": None,
         "keypoints": [{"name": name, "definition": ""} for name in ("nose", "left_ear", "right_ear")],
     }
 

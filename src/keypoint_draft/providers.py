@@ -5,12 +5,16 @@ import json
 import os
 import re
 import ssl
+from datetime import datetime, timezone
 from http.client import HTTPException
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_opener
 
 import certifi
+
+from .catalog_gemini_router import GEMINI_EFFORTS, GEMINI_RELEASE_DATES
+from .catalog_openai_anthropic import openai_efforts
 
 
 class ProviderError(RuntimeError):
@@ -27,14 +31,39 @@ ENDPOINTS = {
     "openrouter": "https://openrouter.ai/api/v1/chat/completions",
 }
 COMMON = ("low", "medium", "high")
-OPENAI_EFFORTS = ("none", *COMMON, "xhigh")
-MODEL_EFFORTS = {
-    "openai": {"gpt-5.4-mini": OPENAI_EFFORTS, "gpt-6.2-sol": (*COMMON, "xhigh", "max")},
-    "gemini": {"gemini-3.5-flash-lite": ("minimal", *COMMON), "gemini-3.8-flash": COMMON},
-    "anthropic": {"claude-sonnet-5-5": (*COMMON, "xhigh", "max"),
-                  "claude-opus-5-5": (*COMMON, "xhigh", "max")},
-    "openrouter": {"openai/gpt-5.4-mini": OPENAI_EFFORTS,
-                   "anthropic/claude-sonnet-5.5": (*COMMON, "xhigh", "max")},
+FULL_EFFORT = (*COMMON, "xhigh", "max")
+DEFAULT_MODELS = {"openai": "gpt-5.4-mini", "gemini": "gemini-3.5-flash-lite",
+                  "anthropic": "claude-sonnet-5-5", "openrouter": "openai/gpt-5.4-mini"}
+
+
+def _midnight(day):
+    return int(datetime.fromisoformat(day).replace(tzinfo=timezone.utc).timestamp())
+
+
+# Offline choices use the providers' published release dates and OpenRouter's catalog timestamps.
+# Account-specific discovery replaces this menu when the model-list API is available.
+PRESETS = {
+    "openai": {model: (_midnight(day), openai_efforts(model)) for model, day in (
+        ("gpt-6.2-astra", "2026-11-17"), ("gpt-6.2-sol", "2026-11-17"), ("gpt-6.1-terra", "2026-10-26"),
+        ("gpt-6.1-sol", "2026-09-29"), ("gpt-6-luna", "2026-09-22"), ("gpt-6-sol", "2026-09-22"),
+        ("gpt-6-astra", "2026-09-03"), ("gpt-5.4-mini", "2026-03-17"))},
+    "gemini": {model: (_midnight(GEMINI_RELEASE_DATES[model]), GEMINI_EFFORTS[model]) for model in (
+        "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3.8-flash",
+        "gemini-3.6-flash", "gemini-3.5-flash-lite")},
+    "anthropic": {model: (_midnight(day), FULL_EFFORT) for model, day in (
+        ("claude-fable-5-2", "2026-11-09"), ("claude-haiku-5-5", "2026-10-07"),
+        ("claude-sonnet-5-5", "2026-09-28"), ("claude-opus-5-5", "2026-09-22"))},
+    "openrouter": {
+        "z-ai/glm-5.4": (1796186836, ("low", "high", "max")),
+        "google/gemini-4-neon": (1795006977, (*COMMON, "xhigh")),
+        "openai/gpt-6.2-astra": (1794938423, FULL_EFFORT),
+        "openai/gpt-6.2-sol": (1794938371, FULL_EFFORT),
+        "qwen/qwen4-max": (1794795526, ("none", "low", "high", "xhigh")),
+        "anthropic/claude-fable-5.2": (1794253781, FULL_EFFORT),
+        "anthropic/claude-sonnet-5.5": (1790618686, FULL_EFFORT),
+        "x-ai/grok-4.7": (1790007541, (*COMMON, "xhigh")),
+        "openai/gpt-5.4-mini": (1773748178, ("none", *COMMON, "xhigh")),
+    },
 }
 CUSTOM_EFFORTS = {
     "openai": ("none", "minimal", *COMMON, "xhigh", "max"),
@@ -48,8 +77,10 @@ def provider_catalog():
     """Presets are hints. Direct model IDs are also accepted."""
     return [
         {"id": provider, "name": name, "env": KEY_ENV[provider],
-         "models": [{"id": model, "efforts": list(efforts)}
-                    for model, efforts in MODEL_EFFORTS[provider].items()],
+         "default_model": DEFAULT_MODELS[provider],
+         "models": [{"id": model, "released": released, "efforts": list(efforts)}
+                    for model, (released, efforts) in sorted(PRESETS[provider].items(),
+                                                              key=lambda item: (-item[1][0], item[0]))],
          "efforts": list(CUSTOM_EFFORTS[provider])}
         for provider, name in NAMES.items()
     ]
@@ -66,7 +97,9 @@ def validate_model(provider, model, effort=None):
         raise ValueError("Enter the Gemini model ID, for example gemini-3.5-flash-lite.")
     if provider == "openrouter" and ("@preset/" in model or model == "openrouter/auto"):
         raise ValueError("Choose an explicit OpenRouter vision model ID.")
-    allowed = MODEL_EFFORTS[provider].get(model, CUSTOM_EFFORTS[provider])
+    # The live catalog can add supported levels after this package is released.
+    # Validate the provider's request vocabulary here. The menu uses per-model capabilities.
+    allowed = CUSTOM_EFFORTS[provider]
     if effort is not None and effort not in allowed:
         raise ValueError(f"{model} does not support the selected effort. Choose the provider default or "
                          f"{', '.join(allowed)}.")
@@ -125,18 +158,21 @@ class _NoRedirects(HTTPRedirectHandler):
         return None
 
 
-def _send(request):
+def _send(request, *, timeout=180, max_bytes=None):
     context = ssl.create_default_context()
     if not context.get_ca_certs() and not (os.getenv("SSL_CERT_FILE") or os.getenv("SSL_CERT_DIR")):
         # Some portable Python builds have no configured operating-system trust store.
         context.load_verify_locations(cafile=certifi.where())
     opener = build_opener(_NoRedirects(), HTTPSHandler(context=context))
     try:
-        response = opener.open(request, timeout=180)
+        response = opener.open(request, timeout=timeout)
     except HTTPError as error:
         response = error
     with response:
-        return response.status, response.read().decode("utf8", errors="replace")
+        body = response.read() if max_bytes is None else response.read(max_bytes + 1)
+        if max_bytes is not None and len(body) > max_bytes:
+            raise ProviderError("The provider returned too much model metadata.")
+        return response.status, body.decode("utf8", errors="replace")
 
 
 def _result(provider, raw):

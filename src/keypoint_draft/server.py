@@ -12,6 +12,7 @@ from flask import Flask, jsonify, request, send_file
 from PIL import Image
 
 from .annotate import Annotator
+from .catalog import ModelCatalog
 from .folders import list_folders
 from .native_folder import NativePickerUnavailable, choose_native_folder
 from .project import Conflict, Project, open_demo, signature
@@ -28,6 +29,7 @@ def create_app(*, demo_dir=None):
     picker_lock = Lock()
     project = None
     keys = {}
+    catalog = ModelCatalog()
     job = {"running": False, "done": 0, "total": 0, "error": None, "frame_id": None, "mode": None}
 
     @app.before_request
@@ -105,6 +107,22 @@ def create_app(*, demo_dir=None):
     @app.get("/api/providers")
     def providers():
         return jsonify(provider_catalog())
+
+    @app.post("/api/models")
+    def models():
+        data = payload()
+        provider = data.get("provider")
+        if not isinstance(provider, str):
+            raise ValueError("Choose a model provider.")
+        entered = data.get("api_key")
+        if entered is not None and not isinstance(entered, str):
+            raise ValueError("The API key must be text.")
+        force = data.get("force", False)
+        if not isinstance(force, bool):
+            raise ValueError("The refresh setting must be true or false.")
+        with lock:
+            key = (entered or "").strip() or keys.get(provider)
+        return jsonify(catalog.list_models(provider, key, force=force))
 
     @app.errorhandler(413)
     def large_upload(error):

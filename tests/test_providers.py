@@ -49,7 +49,7 @@ class ProviderTests(unittest.TestCase):
 
     def test_all_four_adapters_send_selected_image_schema_credentials_and_effort(self):
         for entry in providers.provider_catalog():
-            provider, model = entry["id"], entry["models"][0]["id"]
+            provider, model = entry["id"], entry["default_model"]
             with self.subTest(provider=provider):
                 text = prediction("a.png", 1000 if provider == "gemini" else 20,
                                   1000 if provider == "gemini" else 10)
