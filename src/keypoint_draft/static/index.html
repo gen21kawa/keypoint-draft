@@ -51,6 +51,11 @@
           <label for="prompt">Annotation prompt</label><textarea id="prompt" rows="3" placeholder="Use the animal’s own left and right."></textarea>
           <label for="keypoints">Keypoints</label><span class="field-hint" id="kp-help">One per line. Add an optional definition after a colon.</span>
           <textarea id="keypoints" rows="5" required spellcheck="false" aria-describedby="kp-help" placeholder="nose: Tip of the snout&#10;left_ear&#10;right_ear"></textarea>
+          <div class="skeleton-import">
+            <button id="import-skeleton" class="secondary" type="button" aria-describedby="skeleton-formats">Import skeleton…</button>
+            <span class="field-hint" id="skeleton-formats">Replace this list from SLEAP (.json, .yaml, .slp) or a DeepLabCut config.yaml.</span>
+            <input id="skeleton-file" type="file" accept=".json,.slp,.yaml,.yml" hidden>
+          </div>
         </div>
         <div class="panel config-panel">
           <h3>Model connection</h3>
@@ -70,7 +75,7 @@
       <section class="viewer panel" aria-label="Image editor">
         <div class="viewer-head"><div class="frame-nav"><button class="icon-button" id="prev" aria-label="Previous frame" title="Previous frame (←)">←</button><label class="sr" for="frames">Current frame</label><select id="frames"></select><button class="icon-button" id="next" aria-label="Next frame" title="Next frame (→)">→</button></div><span id="frame-count" class="mono"></span></div>
         <div id="viewport"><div id="scroll-space"><svg id="stage" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Image with editable keypoints">
-          <image id="frame-image" x="-0.5" y="-0.5" preserveAspectRatio="none"></image><g id="markers"></g></svg><p id="no-frame" hidden></p></div></div>
+          <image id="frame-image" x="-0.5" y="-0.5" preserveAspectRatio="none"></image><g id="skeleton-edges"></g><g id="markers"></g></svg><p id="no-frame" hidden></p></div></div>
         <div class="viewer-bar"><div class="tool-group"><button class="icon-button" id="zoom-out" aria-label="Zoom out">−</button><button id="zoom-fit" class="flat mono" title="Reset zoom to fit">Fit</button><button class="icon-button" id="zoom-in" aria-label="Zoom in">+</button><button id="pan" class="flat" aria-pressed="false" title="Drag to pan the zoomed image">Pan</button></div><label class="check"><input type="checkbox" id="show-names" checked>Show names</label><span class="mono" id="dimensions"></span></div>
       </section>
       <aside class="panel landmark-panel">

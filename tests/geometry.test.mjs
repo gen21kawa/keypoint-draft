@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {fittedScale, parseLandmarks, pixelPoint} from '../src/keypoint_draft/static/geometry.mjs';
+import {fittedScale, formatLandmarks, parseLandmarks, pixelPoint} from '../src/keypoint_draft/static/geometry.mjs';
 
 test('non-square fit and zoom preserve both axes', () => {
   for (const zoom of [1, 2, 4, 8]) {
@@ -21,4 +21,25 @@ test('definitions preserve user order and colons', () => {
   assert.deepEqual(parseLandmarks('z: dark: tip\n\nx\n'), [
     {name: 'z', definition: 'dark: tip'}, {name: 'x', definition: ''}]);
   assert.throws(() => parseLandmarks('a\na: other'));
+});
+
+test('imported names and definitions can be edited and saved without changing their spelling', () => {
+  const landmarks = [
+    {name: 'front:left', definition: 'animal: left'},
+    {name: 'tip\nof "beak"', definition: 'first line\nsecond line'},
+    {name: 'tail\\end', definition: '"tip"'},
+    {name: ' plain ', definition: ''},
+    {name: 'nose', definition: 'Snout tip'},
+  ];
+  const input = formatLandmarks(landmarks);
+  assert.equal(input.split('\n').length, landmarks.length);
+  assert.equal(input.split('\n')[0], '"front:left": animal: left');
+  assert.ok(input.endsWith('nose: Snout tip'));
+  assert.deepEqual(parseLandmarks(input), landmarks);
+});
+
+test('quoted entries reject invalid escapes, incomplete names, and duplicates', () => {
+  assert.throws(() => parseLandmarks('"unterminated'));
+  assert.throws(() => parseLandmarks('"invalid\\escape"'));
+  assert.throws(() => parseLandmarks('"nose"\nnose: tip'));
 });

@@ -12,6 +12,7 @@ from PIL import Image
 
 from .annotate import image_files
 from .providers import provider_catalog, validate_model
+from .skeleton import validate_edges
 from .schema import Labels, empty_point, image_path, names_and_definitions
 
 
@@ -50,8 +51,9 @@ def clean_config(data, *, demo):
         raise ValueError("Enter at least one named keypoint.")
     if any(not isinstance(p.get("name"), str) or not isinstance(p.get("definition", ""), str) for p in points):
         raise ValueError("Keypoint names and definitions must be text.")
-    names = [p["name"].strip() for p in points]
+    names = [p["name"] for p in points]
     names_and_definitions(names)
+    edges = validate_edges(data.get("edges", []), names)
     provider, model, effort = field("provider"), field("model"), data.get("effort") or None
     if effort is not None and not isinstance(effort, str):
         raise ValueError("Choose a supported reasoning effort.")
@@ -64,6 +66,7 @@ def clean_config(data, *, demo):
         "target": field("target"), "prompt": field("prompt", optional=True),
         "provider": provider, "model": model, "effort": effort,
         "keypoints": [{"name": name, "definition": p.get("definition", "").strip()} for name, p in zip(names, points)],
+        **({"edges": edges} if edges else {}),
     }
 
 
@@ -85,7 +88,8 @@ def _read_size(path):
 
 
 def model_recipe(config):
-    return signature(config)
+    # Connections govern the overlay and exports. Only inference settings identify a model draft.
+    return signature({key: value for key, value in config.items() if key != "edges"})
 
 
 def point_names(config):
@@ -325,9 +329,9 @@ class Project:
         folder = self.directory / "exports"
         basename = f"{self.root.name}-{scope}-{uuid4().hex[:8]}"
         if fmt == "sleap":
-            path = labels.export_sleap(folder / (basename + ".slp"))
+            path = labels.export_sleap(folder / (basename + ".slp"), edges=config.get("edges", []))
         else:
-            path = labels.export_deeplabcut(folder / basename, scorer="keypoint_draft")
+            path = labels.export_deeplabcut(folder / basename, scorer="keypoint_draft", edges=config.get("edges", []))
         return {"path": str(path), "count": len(records)}
 
 

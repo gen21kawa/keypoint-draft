@@ -16,6 +16,7 @@ from .folders import list_folders
 from .native_folder import NativePickerUnavailable, choose_native_folder
 from .project import Conflict, Project, open_demo, signature
 from .providers import provider_catalog
+from .skeleton import max_skeleton_bytes, parse_skeleton
 
 
 def create_app(*, demo_dir=None):
@@ -43,7 +44,11 @@ def create_app(*, demo_dir=None):
             return jsonify(error="Open the local editor directly."), 403
         if request.headers.get("Sec-Fetch-Site") == "cross-site":
             return jsonify(error="Cross-site requests are disabled."), 403
-        if request.method == "POST" and not request.is_json:
+        if request.endpoint == "import_skeleton" and request.method == "POST":
+            if request.mimetype != "application/octet-stream":
+                return jsonify(error="Select a skeleton file."), 415
+            request.max_content_length = max_skeleton_bytes(request.args.get("name", ""))
+        elif request.method == "POST" and not request.is_json:
             return jsonify(error="Use an application/json request."), 415
 
     @app.after_request
@@ -100,6 +105,14 @@ def create_app(*, demo_dir=None):
     @app.get("/api/providers")
     def providers():
         return jsonify(provider_catalog())
+
+    @app.errorhandler(413)
+    def large_upload(error):
+        return jsonify(error="File is too large. Choose a standalone skeleton or a smaller project file."), 413
+
+    @app.post("/api/skeleton")
+    def import_skeleton():
+        return jsonify(parse_skeleton(request.args.get("name", ""), request.get_data(cache=False)))
 
     @app.get("/api/folders")
     def browse_folders():

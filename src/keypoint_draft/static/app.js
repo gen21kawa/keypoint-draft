@@ -1,4 +1,4 @@
-import {fittedScale, parseLandmarks, pixelPoint} from './geometry.mjs';
+import {fittedScale, formatLandmarks, parseLandmarks, pixelPoint} from './geometry.mjs';
 
 const $ = id => document.getElementById(id);
 const ns = 'http://www.w3.org/2000/svg';
@@ -11,6 +11,7 @@ let frame = null;
 let selected = null;
 let dirty = false;
 let formConfigId = null;
+let formEdges = [];
 let busy = false;
 let zoom = 1;
 let drag = null;
@@ -24,8 +25,10 @@ let folderRequest = 0;
 let nativeRequest = 0;
 
 async function request(path, body) {
+  const file = body instanceof File;
   const options = body === undefined ? {} : {
-    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
+    method: 'POST', headers: {'Content-Type': file ? 'application/octet-stream' : 'application/json'},
+    body: file ? body : JSON.stringify(body)
   };
   const response = await fetch(path, {...options, cache: 'no-store'});
   const data = await response.json();
@@ -149,11 +152,30 @@ function fillSettings() {
   formConfigId = project().config_id;
   $('target').value = config.target || '';
   $('prompt').value = config.prompt || '';
-  $('keypoints').value = config.keypoints.map(k => k.name + (k.definition ? ': ' + k.definition : '')).join('\n');
+  $('keypoints').value = formatLandmarks(config.keypoints);
+  formEdges = config.edges || [];
   $('provider').replaceChildren(...providers.map(p => new Option(p.name, p.id)));
   if (config.provider === 'mock') $('provider').append(new Option('Offline demo', 'mock'));
   $('provider').value = config.provider;
   configureModel(config.model, config.effort);
+}
+
+async function importSkeleton(file) {
+  const skeleton = await request('/api/skeleton?name=' + encodeURIComponent(file.name), file);
+  const definitions = new Map();
+  for (const line of $('keypoints').value.split('\n')) {
+    // Import also works when the researcher has an unfinished line in the editor.
+    try {
+      const [keypoint] = parseLandmarks(line);
+      if (keypoint) definitions.set(keypoint.name, keypoint.definition);
+    } catch { /* Only complete entries have a definition we can carry over. */ }
+  }
+  const keypoints = skeleton.keypoints.map(k => ({name: k.name, definition: definitions.get(k.name) || k.definition}));
+  $('keypoints').value = formatLandmarks(keypoints);
+  formEdges = skeleton.edges;
+  dirty = true;
+  $('error').hidden = true;
+  notice(`Imported ${countText(keypoints.length, 'keypoint')} from ${file.name}.`);
 }
 
 function provider() {
@@ -185,12 +207,15 @@ async function saveSettings() {
   if (!$('settings').reportValidity()) throw new Error('Complete the highlighted annotation settings.');
   const keypoints = parseLandmarks($('keypoints').value);
   if (!keypoints.length) throw new Error('Enter at least one keypoint.');
-  const config = {target: $('target').value.trim(), prompt: $('prompt').value.trim(), keypoints,
+  const names = new Set(keypoints.map(k => k.name));
+  const edges = formEdges.filter(([a, b]) => names.has(a) && names.has(b));
+  const config = {target: $('target').value.trim(), prompt: $('prompt').value.trim(), keypoints, edges,
     provider: $('provider').value, model: $('model').value.trim(), effort: $('effort').value || null};
   const body = {project_id: project().id, config_id: formConfigId, config};
   if ($('api-key').value.trim()) body.api_key = $('api-key').value.trim();
   applyState(await request('/api/settings', body));
   formConfigId = project().config_id;
+  formEdges = project().config.edges || [];
   $('api-key').value = '';
   dirty = false;
 }
@@ -422,7 +447,7 @@ function loadImage(current) {
 }
 
 function hasXY(point) {
-  return point.valid && Number.isFinite(point.x) && Number.isFinite(point.y);
+  return point?.valid && Number.isFinite(point.x) && Number.isFinite(point.y);
 }
 
 function orderedNames() {
@@ -477,12 +502,19 @@ function svgEl(type, attrs) {
 
 function drawMarkers() {
   const markers = $('markers');
+  const connections = $('skeleton-edges');
   markers.replaceChildren();
+  connections.replaceChildren();
   if (!frame) return;
   const scale = $('stage').getBoundingClientRect().width / frame.width;
   if (!scale) return;
+  const currentPoint = name => drag?.name === name && drag.point ? drag.point : frame.points[name];
+  for (const [source, target] of project().config.edges || []) {
+    const a = currentPoint(source), b = currentPoint(target);
+    if (hasXY(a) && hasXY(b)) connections.append(svgEl('line', {x1: a.x, y1: a.y, x2: b.x, y2: b.y}));
+  }
   orderedNames().forEach((name, i) => {
-    const point = drag?.name === name && drag.point ? drag.point : frame.points[name];
+    const point = currentPoint(name);
     if (!hasXY(point)) return;
     const g = svgEl('g', {'data-name': name, transform: `translate(${point.x} ${point.y}) scale(${1 / scale})`});
     g.append(svgEl('circle', {r: 12, fill: 'transparent'}));
@@ -635,7 +667,13 @@ $('cancel-folder').onclick = () => picker.close();
 picker.addEventListener('cancel', event => { if ($('cancel-folder').disabled) event.preventDefault(); });
 $('choose-folder').onclick = () => act(chooseFolder);
 $('demo').onclick = () => act(() => openProject(true));
-$('settings').addEventListener('input', () => { dirty = true; });
+$('settings').addEventListener('input', event => { if (event.target !== $('skeleton-file')) dirty = true; });
+$('import-skeleton').onclick = () => $('skeleton-file').click();
+$('skeleton-file').onchange = event => {
+  const [file] = event.target.files;
+  event.target.value = '';
+  if (file) void act(() => importSkeleton(file));
+};
 $('provider').onchange = () => { $('api-key').value = ''; configureModel(); };
 $('model').oninput = () => updateEfforts($('effort').value);
 $('save-settings').onclick = () => act(async () => { await saveSettings(); notice('Settings saved.'); });
