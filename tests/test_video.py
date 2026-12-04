@@ -28,7 +28,7 @@ class VideoTests(unittest.TestCase):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.folder = Path(tmp.name)
-        self.source = self.folder / "Experiment 50% #1.MOV"
+        self.source = self.folder / "Møuse 実験 50% #1.MOV"
 
     def test_uniform_sampling_and_exact_index_validation(self):
         self.assertEqual(video.sample_indices(3, 3), [0, 1, 2])
@@ -44,6 +44,7 @@ class VideoTests(unittest.TestCase):
                 video.validate_indices(3, indices)
 
     def test_vfr_count_exact_pngs_preview_and_offline_origin(self):
+        self.source = self.source.with_suffix(".mkv")
         write_video(self.source, vfr=True)
         info = video.inspect_video(self.source)
         self.assertEqual(info["total_frames"], 11)
@@ -97,6 +98,35 @@ class VideoTests(unittest.TestCase):
         self.assertNotEqual(video.extract_video(self.source, next_source["source_id"], [0]), root)
         self.assertEqual(video.video_origin(root)["selected"], [1, 2, 3, 4, 5])
 
+    def test_resume_after_moving_video_and_workspace_refreshes_origin(self):
+        from keypoint_draft.project import Project
+
+        write_video(self.source)
+        ident = video.inspect_video(self.source)["source_id"]
+        root = video.extract_video(self.source, ident, [2, 4])
+        project = Project(root)
+        row = project.state()["frames"][0]
+        first = project.frame(row["id"])
+        edit = {"nose": {"x": 4, "y": 7, "visibility": "visible"}}
+        saved = project.edit(row["id"], {"revision": first["revision"], "points": edit, "reviewed": True})
+        timestamp = (root / first["name"]).stat().st_mtime_ns
+
+        directory = self.folder / "relocated"
+        directory.mkdir()
+        movie = self.source.rename(directory / self.source.name)
+        workspace = root.parent.parent
+        workspace.rename(directory / workspace.name)
+        with patch.object(video, "_stage", side_effect=AssertionError("Re-extracted moved PNGs")):
+            moved = video.extract_video(movie, ident, [2, 4])
+        origin = video.video_origin(moved)
+        self.assertEqual(origin["path"], str(movie.resolve()))
+        self.assertEqual(video.verify_video_source(origin), movie.resolve())
+        self.assertEqual(origin["selected"], [2, 4])
+        self.assertEqual((moved / first["name"]).stat().st_mtime_ns, timestamp)
+        restored = Project(moved).frame(row["id"])
+        self.assertEqual(restored["points"], saved["points"])
+        self.assertTrue(restored["reviewed"])
+
     def test_failed_selection_never_commits_partial_frames(self):
         write_video(self.source)
         ident = video.inspect_video(self.source)["source_id"]
@@ -112,6 +142,17 @@ class VideoTests(unittest.TestCase):
         self.assertEqual(video.video_origin(root), original)
         self.assertEqual({p.name for p in root.iterdir()}, set(original["frames"]))
         self.assertEqual(video.extract_video(self.source, ident, [1]), root)
+
+    def test_large_irregular_selection_decodes_in_one_pass(self):
+        write_video(self.source, count=360, width=4, height=2)
+        ident = video.inspect_video(self.source)["source_id"]
+        chosen = [i for i in range(360) if i % 5 in (1, 3, 4)]
+        with patch.object(video, "_decode", wraps=video._decode) as decode:
+            root = video.extract_video(self.source, ident, chosen)
+            self.assertEqual(decode.call_count, 1)
+        for name, i in video.video_origin(root)["frames"].items():
+            with Image.open(root / name) as image:
+                self.assertEqual(image.getpixel((0, 0)), (i % 256, 92, 180))
 
     def test_display_rotation_matches_full_frame_and_thumbnail(self):
         import re

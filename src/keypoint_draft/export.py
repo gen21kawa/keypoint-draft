@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 from PIL import Image
 
 from .schema import Labels, image_path
+from .video import verify_video_source, video_origin
 
 
 def _inputs(records, image_root, edges):
@@ -33,6 +34,17 @@ def _inputs(records, image_root, edges):
                 raise ValueError(f"Export expects a single, pre-oriented frame: {frame['image']}")
         paths.append(path)
     return list(names), edges, paths
+
+
+def _source_video(records, image_root):
+    origin = video_origin(image_root)
+    if origin is None:
+        return None
+    if any(frame["image"] not in origin["frames"] for frame in records):
+        raise ValueError("An image has no source video frame number. Reopen the video to check its selection.")
+    if len({(frame["width"], frame["height"]) for frame in records}) != 1:
+        raise ValueError("A single training video needs matching dimensions for all its labeled frames.")
+    return origin
 
 
 def _coordinates(instance, names, *, with_visibility=False):
@@ -67,6 +79,12 @@ def export_deeplabcut(records, image_root, destination, *, scorer="keypoint_draf
     groups = defaultdict(list)
     for frame, path in zip(records, paths):
         groups[(frame["width"], frame["height"])].append((frame, path))
+    origin = _source_video(records, image_root)
+    if origin:
+        source = verify_video_source(origin)
+        if source.stem in ("", ".", ".."):
+            raise ValueError("Choose a video with a named filename stem for DeepLabCut.")
+    padding = len(str(origin["total_frames"] - 1)) if origin else 6
     columns = pd.MultiIndex.from_product([[scorer], names, ["x", "y"]], names=["scorer", "bodyparts", "coords"])
     video_sets = {}
     with TemporaryDirectory(dir=destination.parent) as temp:
@@ -77,30 +95,32 @@ def export_deeplabcut(records, image_root, destination, *, scorer="keypoint_draf
             mapping = csv.writer(stream)
             mapping.writerow(["image", "instance", "labeled_frame", "video", "frame_idx"])
             for (width, height), group in groups.items():
-                stem = f"frames_{width}x{height}"
+                stem = source.stem if origin else f"frames_{width}x{height}"
                 folder = Path("labeled-data", stem)
                 (project / folder).mkdir()
-                video = Path("videos", stem + ".avi")
+                video = source if origin else Path("videos", stem + ".avi")
                 video_sets[str(destination / video)] = {"crop": f"0, {width}, 0, {height}"}
                 rows, index = [], []
                 for i, (frame, path) in enumerate(group):
-                    target = folder / f"img{i:06d}.png"
+                    frame_idx = origin["frames"][frame["image"]] if origin else i
+                    target = folder / f"img{frame_idx:0{padding}d}.png"
                     with Image.open(path) as image:
                         image.convert("RGB").save(project / target)
                     inst = frame["instances"][0]
                     rows.append([v for xy in _coordinates(inst, names) for v in xy])
                     index.append(target.parts)
-                    mapping.writerow([frame["image"], inst["id"], target.as_posix(), video.as_posix(), i])
+                    mapping.writerow([frame["image"], inst["id"], target.as_posix(), video.as_posix(), frame_idx])
                 data = pd.DataFrame(rows, index=pd.MultiIndex.from_tuples(index), columns=columns, dtype=float)
                 prefix = project / folder / f"CollectedData_{scorer}"
                 data.to_hdf(str(prefix) + ".h5", key="df_with_missing", mode="w", format="fixed")
                 data.to_csv(str(prefix) + ".csv")
-                # Each AVI indexes exactly the exported PNGs, with no scaling or chroma loss.
-                subprocess.run([
-                    get_ffmpeg_exe(), "-nostdin", "-v", "error", "-framerate", "1",
-                    "-i", str(project / folder / "img%06d.png"), "-c:v", "ffv1",
-                    "-pix_fmt", "bgr0", str(project / video),
-                ], check=True)
+                if not origin:
+                    # Each AVI indexes exactly the exported PNGs, with no scaling or chroma loss.
+                    subprocess.run([
+                        get_ffmpeg_exe(), "-nostdin", "-v", "error", "-framerate", "1",
+                        "-i", str(project / folder / "img%06d.png"), "-c:v", "ffv1",
+                        "-pix_fmt", "bgr0", str(project / video),
+                    ], check=True)
         config = {
             "Task": "keypoint_draft", "scorer": scorer, "date": date.today().strftime("%b%d"),
             "project_path": str(destination), "engine": "pytorch", "multianimalproject": False,
@@ -110,8 +130,35 @@ def export_deeplabcut(records, image_root, destination, *, scorer="keypoint_draf
             "alphavalue": 0.7, "colormap": "rainbow", "pcutoff": 0.6,
         }
         (project / "config.yaml").write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf8")
+        if origin:
+            verify_video_source(origin)
         project.rename(destination)
     return destination / "config.yaml"
+
+
+def _selected_sleap_video(origin, paths, records):
+    import numpy as np
+    import sleap_io as sio
+    from sleap_io.io.video_reading import VideoBackend
+
+    # Give the native embedding writer a sparse reader over the exact displayed
+    # PNGs, indexed as the movie. No seek, scaling or second video decode.
+    by_index = {origin["frames"][record["image"]]: path for record, path in zip(records, paths)}
+    shape = (origin["total_frames"], records[0]["height"], records[0]["width"], 3)
+
+    class SelectedFrameReader(VideoBackend):
+        @property
+        def shape(self):
+            return shape
+
+        def _read_frame(self, frame_idx):
+            with Image.open(by_index[frame_idx]) as image:
+                return np.asarray(image.convert("RGB"))
+
+    source = sio.Video(filename=origin["path"], open_backend=False,
+                       backend_metadata={"type": "MediaVideo", "shape": shape, "grayscale": False})
+    filename = str(paths[0])
+    return sio.Video(filename=filename, backend=SelectedFrameReader(filename, grayscale=False), source_video=source)
 
 
 def export_sleap(records, image_root, destination, *, edges=()):
@@ -131,31 +178,40 @@ def export_sleap(records, image_root, destination, *, edges=()):
     tracks = {inst["id"]: sio.Track(name=inst["id"]) for frame in records for inst in frame["instances"]}
     with TemporaryDirectory(dir=destination.parent) as temp:
         frames = []
+        origin = _source_video(records, image_root)
+        movie = _selected_sleap_video(origin, paths, records) if origin else None
         for i, (frame, path) in enumerate(zip(records, paths)):
-            # Independent stills can differ in dimensions. Keep their original image references.
-            source = sio.Video.from_filename([str(path)], grayscale=False, plugin="imageio")
-            with Image.open(path) as image:
-                if image.mode in ("L", "RGB"):
-                    video = source
-                else:
-                    # Use the same RGB conversion as annotation, including for CMYK and palette images.
-                    converted = Path(temp) / f"{i}.png"
-                    image.convert("RGB").save(converted)
-                    video = sio.Video.from_filename(
-                        [str(converted)], grayscale=False, source_video=source, plugin="imageio"
-                    )
+            if movie is not None:
+                video = movie
+                frame_idx = origin["frames"][frame["image"]]
+            else:
+                frame_idx = 0
+                # Independent stills can differ in dimensions. Keep their original image references.
+                source = sio.Video.from_filename([str(path)], grayscale=False, plugin="imageio")
+                with Image.open(path) as image:
+                    if image.mode in ("L", "RGB"):
+                        video = source
+                    else:
+                        # Use the same RGB conversion as annotation, including for CMYK and palette images.
+                        converted = Path(temp) / f"{i}.png"
+                        image.convert("RGB").save(converted)
+                        video = sio.Video.from_filename(
+                            [str(converted)], grayscale=False, source_video=source, plugin="imageio"
+                        )
             instances = [
                 sio.Instance.from_numpy(np.array(_coordinates(inst, names, with_visibility=True)), skeleton=skeleton,
                                         track=tracks[inst["id"]])
                 for inst in frame["instances"]
             ]
-            frames.append(sio.LabeledFrame(video=video, frame_idx=0, instances=instances))
+            frames.append(sio.LabeledFrame(video=video, frame_idx=frame_idx, instances=instances))
         labels = sio.Labels(frames, skeletons=[skeleton], tracks=list(tracks.values()))
         staged = Path(temp) / destination.name
+        if movie is not None:
+            labels.provenance["source_video_sha256"] = origin["source_id"]
         if any(v.source_video is not None for v in labels.videos):
-            # Embed normalized pixels with their original image as the source reference.
+            # Embed the displayed pixels while retaining the original image or movie as the source.
             images_file = str(Path(temp) / "embedded.h5")
-            embed_frames(images_file, labels, [(v, 0) for v in labels.videos], verbose=False, plugin="imageio")
+            embed_frames(images_file, labels, [(lf.video, lf.frame_idx) for lf in frames], verbose=False, plugin="imageio")
             sio.save_slp(labels, str(staged), embed=None, verbose=False)
         else:
             sio.save_slp(labels, str(staged), embed=True, embed_inplace=True, verbose=False, plugin="imageio")

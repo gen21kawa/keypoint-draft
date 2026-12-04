@@ -115,6 +115,7 @@ class Project:
         self.demo = demo
         origin = video_origin(self.root)
         self.video_source = {k: origin[k] for k in ("path", "total_frames", "source_id")} if origin else None
+        self.video_indices = origin["frames"] if origin else {}
         with self.transaction(write=True) as db:
             db.execute("CREATE TABLE IF NOT EXISTS settings (singleton INTEGER PRIMARY KEY, config TEXT NOT NULL)")
             db.execute("""CREATE TABLE IF NOT EXISTS frames (
@@ -194,6 +195,7 @@ class Project:
                                      WHERE f.active ORDER BY f.name""", (config["target"],)):
                 annotated = bool(row["annotated"])
                 frames.append({"id": row["id"], "name": row["name"], "annotated": annotated,
+                               "source_frame_idx": self.video_indices.get(row["name"]),
                                "reviewed": annotated and row["reviewed_names"] == names,
                                "needs_attention": annotated and bool(row["attention"])})
             return {"id": self.id, "image_dir": str(self.root), "project_dir": str(self.directory),
@@ -252,6 +254,7 @@ class Project:
         saved = self._saved(db, row["id"], config["target"])
         points, annotated = self._points(db, row["id"], config, saved)
         return {"id": row["id"], "name": row["name"], "width": width, "height": height,
+                "source_frame_idx": self.video_indices.get(row["name"]),
                 "points": points, "reviewed": bool(annotated and saved and saved["reviewed_names"] == _dump(sorted(points))),
                 "annotated": annotated, "model_current": bool(saved and saved["recipe"] == model_recipe(config)),
                 "revision": row["revision"], "image_url": f"/api/image/{row['id']}?project_id={self.id}"}

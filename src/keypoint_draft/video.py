@@ -13,10 +13,14 @@ from filelock import FileLock
 from imageio_ffmpeg import get_ffmpeg_exe, get_ffmpeg_version
 
 
-VIDEO_TYPES = {".avi", ".mp4", ".m4v", ".mov", ".mkv", ".webm", ".mpg", ".mpeg",
-                  ".mts", ".m2ts", ".ts", ".wmv", ".flv", ".mxf", ".ogv", ".3gp", ".3g2"}
-# Restrict demuxing to standalone media containers. Never follow playlists or remote URLs.
-_FORMATS = "avi,mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,mpeg,mpegts,asf,flv,mxf,ogg"
+# Select standalone media demuxers by extension. Never follow playlists or remote URLs.
+_DEMUXERS = {
+    **dict.fromkeys((".mov", ".mp4", ".m4v", ".3gp", ".3g2"), "mov"),
+    **dict.fromkeys((".mkv", ".webm"), "matroska"),
+    **dict.fromkeys((".mts", ".m2ts", ".ts"), "mpegts"),
+    ".avi": "avi", ".mpg": "mpeg", ".mpeg": "mpeg", ".wmv": "asf", ".flv": "flv", ".mxf": "mxf", ".ogv": "ogg",
+}
+VIDEO_TYPES = frozenset(_DEMUXERS)
 _WORKSPACE_SUFFIX = ".keypoint-draft-video"
 
 
@@ -66,15 +70,19 @@ def _stamp(path):
 
 def _input_args(path):
     return [get_ffmpeg_exe(), "-nostdin", "-hide_banner", "-v", "error", "-xerror",
-            "-protocol_whitelist", "file", "-format_whitelist", _FORMATS, "-i", str(path),
+            "-protocol_whitelist", "file", "-f", _DEMUXERS[Path(path).suffix.lower()], "-i", str(path),
             "-map", "0:V:0", "-an", "-sn", "-dn"]
 
 
 @lru_cache(maxsize=1)
+def _ffmpeg_version():
+    match = re.search(r"(\d+)\.(\d+)", get_ffmpeg_version())
+    return tuple(map(int, match.groups())) if match else (9, 0)
+
+
 def _sync_args():
     # Older imageio-ffmpeg wheels use the previous name for timestamp passthrough.
-    match = re.search(r"(\d+)\.(\d+)", get_ffmpeg_version())
-    if match and tuple(map(int, match.groups())) < (5, 1):
+    if _ffmpeg_version() < (5, 1):
         return ("-vsync", "0")
     return ("-fps_mode", "passthrough")
 
@@ -197,32 +205,41 @@ def _runs(indices):
                 expr = f"between(n,{first},{indices[end - 1]})"
                 if step != 1:
                     expr += f"*not(mod(n-{first},{step}))"
-                yield expr, indices[i:end]
+                yield indices[end - 1], expr
                 i = end
                 continue
-        yield f"eq(n,{first})", [first]
+        yield first, f"eq(n,{first})"
         i += 1
 
 
 def _stage(path, indices, stage):
-    # Bound each FFmpeg expression for older Windows command-line and parser limits.
-    # Typical contiguous or uniform requests fit in one decode; arbitrary sets can span batches.
-    expressions, batch = [], []
-    for expr, frames in _runs(indices):
-        expressions.append(expr)
-        batch.extend(frames)
-        if len(expressions) == 64 or batch[-1] == indices[-1]:
-            offset = batch[0]
-            pattern = f"{offset}-%012d.png"
-            _decode([*_input_args(path), "-vf", "select='" + "+".join(expressions) + "'",
-                     *_sync_args(), "-frames:v", str(len(batch)), "-start_number", "0",
-                     "-c:v", "png", "-pix_fmt", "rgb24", "-threads:v", "1", pattern], cwd=stage)
-            for seq, idx in enumerate(batch):
-                output = stage / (pattern % seq)
-                if not output.is_file():
-                    raise ValueError(f"The video ended before selected frame {idx}. Inspect it again.")
-                output.rename(stage / _name(path, idx))
-            expressions, batch = [], []
+    runs = list(_runs(indices))
+
+    def expression(start, stop):
+        if start + 1 == stop:
+            return runs[start][1]
+        mid = (start + stop) // 2
+        # FFmpeg evaluates only the chosen branch. Each frame checks at most
+        # logarithmically many ranges even for a long, irregular selection.
+        return f"if(lte(n,{runs[mid - 1][0]}),{expression(start, mid)},{expression(mid, stop)})"
+
+    select = "select='" + expression(0, len(runs)) + "'"
+    if len(select) <= 2000:
+        filter_args = ["-vf", select]
+    else:
+        # Loading from a file avoids OS command-line limits. FFmpeg 7 introduced
+        # the /option syntax as a replacement for the older filter script option.
+        (stage / "selection.txt").write_text(select, encoding="ascii")
+        option = "-/filter:v" if _ffmpeg_version() >= (7, 0) else "-filter_script:v"
+        filter_args = [option, "selection.txt"]
+    pattern = "decoded-%012d.png"
+    _decode([*_input_args(path), *filter_args, *_sync_args(), "-frames:v", str(len(indices)), "-start_number", "0",
+             "-c:v", "png", "-pix_fmt", "rgb24", "-threads:v", "1", pattern], cwd=stage)
+    for seq, index in enumerate(indices):
+        output = stage / (pattern % seq)
+        if not output.is_file():
+            raise ValueError(f"The video ended before selected frame {index}. Inspect it again.")
+        output.rename(stage / _name(path, index))
 
 
 def extract_video(path, source_id, indices):
@@ -244,7 +261,7 @@ def extract_video(path, source_id, indices):
                 name = _name(source, i)
                 (stage / name).replace(frames / name)
             selected = sorted(set(info["selected"]).union(indices))
-            if selected != info["selected"]:
+            if selected != info["selected"] or info["path"] != str(source):
                 _write(manifest, {**info, "path": str(source), "selected": selected})
         return frames
 

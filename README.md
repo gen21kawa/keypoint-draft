@@ -7,7 +7,7 @@ Draft landmarks on images or selected video frames with a vision-language model,
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/) once, then run this command on macOS, Windows, or Linux:
 
 ```sh
-uvx --python 3.12 --from https://github.com/gen21kawa/keypoint-draft/archive/refs/tags/v0.2.1.zip keypoint-draft
+uvx --python 3.12 --from https://github.com/gen21kawa/keypoint-draft/archive/refs/tags/v0.3.0.zip keypoint-draft
 ```
 
 Your default browser opens the editor. The first launch downloads Python and the required libraries. Choose **Try demo** to review four mouse drawings and export labels without an API key. Keep the terminal open while working. Press Ctrl+C there to exit.
@@ -51,8 +51,8 @@ The menu uses the provider's account listing where available. OpenAI and Gemini 
 
 ## Export compatibility
 
-- **SLEAP** writes editable user instances with embedded image pixels to a portable `.slp` file. It can be opened after moving the file away from the original images.
-- **DeepLabCut** writes `config.yaml`, original-size PNGs, matching CSV and HDF5 label tables, and lossless videos grouping stills by image size. `frame-map.csv` maps each exported frame to its source. Open the config in DeepLabCut. If you move the project, update its project and video paths in the config.
+- **SLEAP** writes editable user instances with embedded image pixels to a portable `.slp` file. For a video project, labeled frames share one video and retain their original frame numbers. The labeled pixels stay available after moving the .slp away from the source.
+- **DeepLabCut** writes `config.yaml`, original-size PNGs, matching CSV and HDF5 label tables, and a reference to the original movie for a video project. Keep that movie available. Image-folder projects include lossless videos grouping stills by image size. `frame-map.csv` maps each exported frame to its source. Open the config in DeepLabCut. If you move the project, update its project and video paths in the config.
 - Coordinates are floating-point pixel centers measured from the original image’s top-left corner. Missing landmarks are exported with NaN coordinates. SLEAP saves estimated coordinates with visibility set to false. DeepLabCut saves the coordinates in its x/y label table, which has no separate visibility field.
 
 ## Development checks

@@ -86,6 +86,7 @@ const project = () => state.project;
 const framePath = id => `/api/frame/${id}?project_id=${encodeURIComponent(project().id)}`;
 const selection = name => document.querySelector(`input[name="${name}"]:checked`).value;
 const itemList = () => (project()?.frames || []).filter(f => !$('attention').checked || f.needs_attention);
+const frameLabel = f => Number.isInteger(f.source_frame_idx) ? `Frame ${f.source_frame_idx}` : f.name;
 const countText = (n, noun = 'frame') => `${n} ${noun}${n === 1 ? '' : 's'}`;
 
 function setView(next) {
@@ -131,7 +132,8 @@ async function applyState(newState, startedRun = false) {
     $('image-dir').value = project().image_dir;
     const video = project().video_source?.path;
     $('folder-summary').textContent = [countText(project().frames.length), video, 'Project saved in ' + project().project_dir].filter(Boolean).join(' · ');
-    $('review-summary').textContent = `${countText(project().frames.length)} · ${project().counts.all} annotated · ${project().counts.reviewed} reviewed`;
+    const summary = `${countText(project().frames.length)} · ${project().counts.all} annotated · ${project().counts.reviewed} reviewed`;
+    $('review-summary').textContent = video ? video.split(/[\\/]/).pop() + ' · ' + summary : summary;
   } else {
     setView('setup');
   }
@@ -145,7 +147,7 @@ async function applyState(newState, startedRun = false) {
     if (job.error) showError(new Error(job.error));
     else {
       const image = project().frames.find(f => f.id === job.frame_id);
-      notice(`Model run finished for ${image?.name || 'the selected frame'}.`);
+      notice(`Model run finished for ${image ? frameLabel(image) : 'the selected frame'}.`);
     }
   }
 }
@@ -459,7 +461,7 @@ function updateProgress() {
   $('progress').hidden = !job.running;
   if (job.running) {
     const image = project()?.frames.find(f => f.id === job.frame_id);
-    $('progress-text').textContent = `Running model on ${image?.name || 'the selected frame'}…`;
+    $('progress-text').textContent = `Running model on ${image ? frameLabel(image) : 'the selected frame'}…`;
     pollTimer = setTimeout(poll, 550);
   }
 }
@@ -480,7 +482,7 @@ async function refresh() {
 
 function updateFrameOptions() {
   const visible = itemList();
-  $('frames').replaceChildren(...visible.map(f => new Option(f.name, String(f.id))));
+  $('frames').replaceChildren(...visible.map(f => new Option(frameLabel(f), String(f.id))));
   const index = visible.findIndex(f => f.id === frame?.id);
   if (index >= 0) $('frames').value = String(frame.id);
   $('frames').disabled = !visible.length;
@@ -517,7 +519,7 @@ function renderFrame() {
   if (!selected || !Object.hasOwn(points, selected)) selected = orderedNames()[0] || null;
   if (frame) {
     $('stage').setAttribute('viewBox', `-0.5 -0.5 ${frame.width} ${frame.height}`);
-    $('stage').setAttribute('aria-label', 'Editable landmarks on ' + frame.name);
+    $('stage').setAttribute('aria-label', 'Editable landmarks on ' + frameLabel(frame));
     if ($('frame-image').getAttribute('href') !== frame.image_url) loadImage(frame);
     else $('no-frame').hidden = imageReady;
   } else {
