@@ -1,0 +1,11 @@
+{
+  "keypoint_draft_template": 1,
+  "target": "mouse",
+  "prompt": "Follow the tail from its base to its tip. Use the visible outline of the animal to distinguish the tail from its shadow.",
+  "keypoints": [
+    {"name": "nose", "definition": "The tip of the snout."},
+    {"name": "tail_base", "definition": "The center of the point where the tail leaves the body."},
+    {"name": "tail_tip", "definition": "The distal tip of the visible tail."}
+  ],
+  "estimate_occluded": false
+}

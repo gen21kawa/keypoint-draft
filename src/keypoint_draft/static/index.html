@@ -51,7 +51,7 @@
           <label for="target">Target</label><input id="target" type="text" required placeholder="White mouse">
           <div class="field-heading"><label for="prompt">Annotation prompt</label><button class="flat" id="import-prompt" type="button" aria-describedby="prompt-formats">Load prompt file…</button></div>
           <textarea id="prompt" rows="3" placeholder="Use the animal’s own left and right."></textarea>
-          <span class="field-hint" id="prompt-formats">Use a .txt file, a JSON string, or a .json file with a “prompt” field.</span>
+          <span class="field-hint" id="prompt-formats">Load instructions from TXT or JSON. To include the target, keypoints and occlusion setting, <a href="/static/prompt-template.json" download>download the example template</a>.</span>
           <input id="prompt-file" type="file" accept=".txt,.json" hidden>
           <label class="check" for="estimate-occluded"><input type="checkbox" id="estimate-occluded" aria-describedby="occlusion-help">Estimate occluded keypoints</label>
           <span class="field-hint" id="occlusion-help">Allow the model to estimate a hidden landmark when its position can be inferred. Off by default.</span>

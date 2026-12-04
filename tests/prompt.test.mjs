@@ -7,9 +7,40 @@ test('imports multiline instructions and JSON-escaped text from UTF-8 files', as
   for (const [name, content] of [
     ['mouse.TXT', '\uFEFF' + prompt],
     ['mouse.JSON', JSON.stringify(prompt)],
-    ['project.json', '\uFEFF' + JSON.stringify({prompt, model: 'separate setting'})],
+    ['project.json', '\uFEFF' + JSON.stringify({prompt, target: 'another target', keypoints: ['other']})],
   ]) {
-    assert.equal(await readPromptFile(new File([content], name)), prompt);
+    assert.deepEqual(await readPromptFile(new File([content], name)), {prompt});
+  }
+});
+
+const template = {
+  keypoint_draft_template: 1, target: 'mouse', prompt: 'Use anatomical left.',
+  keypoints: [{name: 'right:paw', definition: 'Wrist to paw\ntip'}, {name: 'left paw'}],
+  estimate_occluded: false
+};
+
+function loadTemplate(fields = {}) {
+  return readPromptFile(new File([JSON.stringify({...template, ...fields})], 'template.json'));
+}
+
+test('a marked template imports exactly the annotation fields in landmark order', async () => {
+  for (const estimate_occluded of [false, true]) {
+    const settings = await loadTemplate({estimate_occluded, provider: 'other', model: 'unrelated', api_key: 'unused'});
+    assert.deepEqual(settings, {
+      target: template.target, prompt: template.prompt, estimate_occluded,
+      keypoints: [template.keypoints[0], {name: 'left paw', definition: ''}]
+    });
+  }
+});
+
+test('invalid templates fail as a whole, including unknown versions and invalid landmarks', async () => {
+  for (const fields of [
+    {keypoint_draft_template: '1'}, {keypoint_draft_template: 2}, {target: ' '}, {prompt: ''},
+    {estimate_occluded: undefined}, {estimate_occluded: 'false'}, {keypoints: []}, {keypoints: 'nose'},
+    {keypoints: [null]}, {keypoints: [{name: '   '}]}, {keypoints: [{name: 'ear'}, {name: 'ear'}]},
+    {keypoints: [{name: 'paw', definition: null}]}, {keypoints: [{name: 'ear', definition: '\ud800'}]}
+  ]) {
+    await assert.rejects(loadTemplate(fields));
   }
 });
 

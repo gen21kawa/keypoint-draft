@@ -819,10 +819,17 @@ $('prompt-file').onchange = event => {
   const [file] = event.target.files;
   event.target.value = '';
   if (file) void act(async () => {
-    $('prompt').value = await readPromptFile(file);
+    const settings = await readPromptFile(file);
+    if (settings.keypoints) {
+      $('keypoints').value = formatLandmarks(settings.keypoints);
+      $('target').value = settings.target;
+      $('estimate-occluded').checked = settings.estimate_occluded;
+    }
+    $('prompt').value = settings.prompt;
     dirty = true;
     $('error').hidden = true;
-    notice(`Loaded prompt from ${file.name}.`);
+    const loaded = settings.keypoints ? `template with ${countText(settings.keypoints.length, 'keypoint')}` : 'prompt';
+    notice(`Loaded ${loaded} from ${file.name}.`);
   });
 };
 $('import-skeleton').onclick = () => $('skeleton-file').click();

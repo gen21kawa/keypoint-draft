@@ -47,6 +47,11 @@ class SetupBrowserTests(unittest.TestCase):
         expect(self.page.get_by_role("heading", name="Annotate keypoints")).to_be_visible()
         expect(self.page.get_by_role("button", name="Run model")).to_be_enabled()
 
+    def choose_prompt_file(self, path):
+        with self.page.expect_file_chooser() as chooser:
+            self.page.locator("#import-prompt").click()
+        chooser.value.set_files(path)
+
     def test_import_prompt_draft_edit_and_reopen(self):
         from playwright.sync_api import expect
 
@@ -55,28 +60,23 @@ class SetupBrowserTests(unittest.TestCase):
         prompt = page.get_by_label("Annotation prompt", exact=True)
         folder = Path(self.app.temp.name)
 
-        def choose(path):
-            with page.expect_file_chooser() as chooser:
-                page.locator("#import-prompt").click()
-            chooser.value.set_files(path)
-
         text = "Annotate the white mouse.\nUse the animal’s own left and right."
         plain = folder / "鼠.txt"
         plain.write_text(text, encoding="utf-8")
-        choose(plain)
+        self.choose_prompt_file(plain)
         expect(prompt).to_have_value(text)
 
         structured = folder / "protocol.json"
         instructions = "Locate the tip of the snout.\nTrace the tail to its base."
         structured.write_text(json.dumps({"prompt": instructions, "target": "other animal",
                                           "model": "other-model", "keypoints": ["other-point"]}), encoding="utf-8")
-        choose(structured)
+        self.choose_prompt_file(structured)
         expect(prompt).to_have_value(instructions)
         draft = instructions + "\nMark the hidden ear invisible."
         prompt.fill(draft)
         invalid = folder / "broken.json"
         invalid.write_text('{"prompt":', encoding="utf-8")
-        choose(invalid)
+        self.choose_prompt_file(invalid)
         expect(page.get_by_role("alert")).to_be_visible()
         expect(prompt).to_have_value(draft)
         self.assertEqual(self.app.project()["config"], project["config"])
@@ -90,6 +90,55 @@ class SetupBrowserTests(unittest.TestCase):
         page.locator("#image-dir").fill(project["image_dir"])
         page.get_by_role("button", name="Open folder", exact=True).click()
         expect(prompt).to_have_value(draft)
+        self.assertEqual(self.model_requests, [])
+        self.assertEqual(self.app.errors, [])
+
+    def test_import_annotation_template_applies_settings_together(self):
+        from playwright.sync_api import expect
+
+        page = self.page
+        folder = Path(self.app.temp.name)
+        project = self.app.project()
+        skeleton = folder / "config.yaml"
+        skeleton.write_text("bodyparts: [snout, rump, ear]\nskeleton: [[snout, rump], [snout, ear]]\n", encoding="utf-8")
+        self.import_file(skeleton)
+        page.locator("#estimate-occluded").check()
+        page.locator("#api-key").fill("my-session-key")
+
+        template = {
+            "keypoint_draft_template": 1, "target": "mouse", "prompt": "Trace the back of the mouse.",
+            "keypoints": [{"name": "rump", "definition": "Base of the tail."}, {"name": "snout", "definition": "Nose tip."}],
+            "estimate_occluded": False, "model": "another-model", "provider": "gemini", "api_key": "file-key",
+        }
+        file = folder / "template.json"
+        file.write_text(json.dumps(template), encoding="utf-8")
+        self.choose_prompt_file(file)
+        points = "rump: Base of the tail.\nsnout: Nose tip."
+        expect(page.locator("#target")).to_have_value(template["target"])
+        expect(page.locator("#prompt")).to_have_value(template["prompt"])
+        expect(page.locator("#keypoints")).to_have_value(points)
+        expect(page.locator("#estimate-occluded")).not_to_be_checked()
+        expect(page.locator("#api-key")).to_have_value("my-session-key")
+        self.assertEqual(self.app.project()["config"], project["config"])
+
+        # A duplicate landmark near the end must leave every field in the draft intact.
+        invalid = {**template, "target": "another target", "prompt": "other instructions",
+                   "keypoints": template["keypoints"] * 2, "estimate_occluded": True}
+        file.write_text(json.dumps(invalid), encoding="utf-8")
+        self.choose_prompt_file(file)
+        expect(page.get_by_role("alert")).to_be_visible()
+        expect(page.locator("#keypoints")).to_have_value(points)
+        self.start_annotation()
+        saved = self.app.project()["config"]
+        self.assertEqual(saved, {**project["config"], "target": template["target"], "prompt": template["prompt"],
+                                 "keypoints": template["keypoints"], "edges": [["snout", "rump"]]})
+        expect(page.locator("#point-list button")).to_have_count(2)
+        self.app.stop_app(self.app.server)
+        self.app.start_app()
+        page.locator("#image-dir").fill(project["image_dir"])
+        page.get_by_role("button", name="Open folder", exact=True).click()
+        expect(page.locator("#keypoints")).to_have_value(points)
+        self.assertEqual(self.app.project()["config"], saved)
         self.assertEqual(self.model_requests, [])
         self.assertEqual(self.app.errors, [])
 
