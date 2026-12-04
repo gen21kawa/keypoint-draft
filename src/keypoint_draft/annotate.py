@@ -21,6 +21,11 @@ def sha256(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def cache_key(context, prompt, schema):
+    recipe = {**context, "prompt": prompt, "schema": schema}
+    return sha256(json.dumps(recipe, sort_keys=True, allow_nan=False).encode())
+
+
 def image_files(images, image_root):
     """Explicit image lists resolve against image_root. A directory supplies its own root."""
     single = isinstance(images, (str, Path))
@@ -77,7 +82,7 @@ def prepare_image(path, crop, max_side, coordinates):
     return sha256(original), out.getvalue(), transform
 
 
-def fixture(image_id, instance_id, names, transform):
+def fixture(image_id, instance_id, names, transform, *, report_confidence=False):
     points = {}
     for name in names:
         seed = hashlib.sha256(f"{image_id}/{instance_id}/{name}".encode()).digest()
@@ -88,11 +93,13 @@ def fixture(image_id, instance_id, names, transform):
         points[name] = {"visibility": "visible" if visible else "unknown", "confidence": None,
                         "x": xmax * seed[1]/255 if visible else None,
                         "y": ymax * seed[2]/255 if visible else None}
+        if report_confidence:
+            points[name]["confidence"] = round(seed[3] / 255, 2) if visible else 0
     raw = {"image": image_id, "instance_id": instance_id, "keypoints": points}
     return json.dumps(raw), {"returned_model": "mock"}
 
 
-def demo_prediction(image_id, instance_id, definitions, transform):
+def demo_prediction(image_id, instance_id, definitions, transform, *, report_confidence=False):
     """Replay landmark coordinates on the four bundled illustrations."""
     reference = Path(__file__).parent / "demo" / "reference.json"
     if reference.is_file() and transform["crop"] == [0, 0, *transform["sent_size"]]:
@@ -103,8 +110,13 @@ def demo_prediction(image_id, instance_id, definitions, transform):
             if all(name in points for name in definitions) and transform["coordinates"] == "pixels":
                 body = {"image": image_id, "instance_id": instance_id,
                         "keypoints": {name: points[name] for name in definitions}}
+                if report_confidence:
+                    # Illustrative scores spanning the legend on the bundled mouse drawings.
+                    for name, score in (("nose", 0.95), ("tail_base", 0.65), ("tail_tip", 0.25)):
+                        if name in body["keypoints"]:
+                            body["keypoints"][name]["confidence"] = score
                 return json.dumps(body), {"returned_model": "demo"}
-    return fixture(image_id, instance_id, definitions, transform)
+    return fixture(image_id, instance_id, definitions, transform, report_confidence=report_confidence)
 
 
 class Annotator:
@@ -128,7 +140,8 @@ class Annotator:
         self.cache = Path(cache_dir)
 
     def annotate(self, images, animal, keypoints, *, image_root=None, target=None, instructions="",
-                 instance_id="animal_1", crop=None, estimate_occluded=False, on_send=None, on_cost=None):
+                 instance_id="animal_1", crop=None, estimate_occluded=False, report_confidence=False,
+                 on_send=None, on_cost=None):
         definitions = names_and_definitions(keypoints)
         if any(not isinstance(v, str) or not v.strip() for v in (animal, instance_id)):
             raise ValueError("The subject and instance ID must be non-empty strings.")
@@ -136,6 +149,8 @@ class Annotator:
             raise ValueError("The annotation prompt must be text.")
         if not isinstance(estimate_occluded, bool):
             raise ValueError("The occluded keypoint setting must be true or false.")
+        if not isinstance(report_confidence, bool):
+            raise ValueError("The confidence setting must be true or false.")
         root, paths = image_files(images, image_root)
         self.cache.mkdir(parents=True, exist_ok=True)
         records = []
@@ -144,22 +159,31 @@ class Annotator:
             digest, image_bytes, transform = prepare_image(path, crop, self.max_side, self.coordinates)
             shared_schema = self.provider == "anthropic" or (
                 self.provider == "openrouter" and self.model.startswith("anthropic/"))
-            prompt, schema = protocol(image_id, instance_id, animal, target, definitions, transform,
-                                      instructions=instructions, shared_schema=shared_schema,
-                                      estimate_occluded=estimate_occluded)
+            args = (image_id, instance_id, animal, target, definitions, transform)
+            options = {"instructions": instructions, "shared_schema": shared_schema, "estimate_occluded": estimate_occluded}
+            mode = "required" if report_confidence else "off"
+            prompt, schema = protocol(*args, **options, confidence_mode=mode)
             context = {"provider": self.provider, "model": self.model, "reasoning_effort": self.effort,
                        "image": image_id, "image_sha256": digest, "sent_sha256": sha256(image_bytes),
-                       "transform": transform, "prompt": prompt, "schema": schema}
-            key = sha256(json.dumps(context, sort_keys=True, allow_nan=False).encode())
+                       "transform": transform}
+            if report_confidence:
+                context["report_confidence"] = True
+            key = cache_key(context, prompt, schema)
             cache_file = self.cache / (key + ".json")
             with FileLock(str(self.cache / (key + ".lock"))):
-                if cache_file.is_file():
-                    records.append(read_json(cache_file))
+                saved = cache_file
+                if not report_confidence and not saved.is_file():
+                    legacy_prompt, legacy_schema = protocol(*args, **options, confidence_mode="legacy_optional")
+                    legacy_key = cache_key(context, legacy_prompt, legacy_schema)
+                    saved = self.cache / (legacy_key + ".json")
+                if saved.is_file():
+                    records.append(read_json(saved))
                     if on_cost:
                         on_cost({"kind": "cached", "usd": "0"})
                     continue
                 if self.provider == "mock":
-                    text, metadata = demo_prediction(image_id, instance_id, definitions, transform)
+                    text, metadata = demo_prediction(image_id, instance_id, definitions, transform,
+                                                     report_confidence=report_confidence)
                     if on_cost:
                         on_cost({"kind": "demo", "usd": "0"})
                 else:
@@ -169,13 +193,15 @@ class Annotator:
                         on_send=on_send, on_response=on_cost,
                     )
                 points, status, _ = parse_points(text, definitions, image_id, instance_id, transform,
-                                                 estimate_occluded=estimate_occluded)
+                                                 estimate_occluded=estimate_occluded, report_confidence=report_confidence)
                 width, height = transform["original_size"]
                 record = {"image": image_id, "width": width, "height": height,
                           "instances": [{"id": instance_id, "keypoints": points}],
                           "metadata": {**metadata, "provider": self.provider, "model": self.model,
                                        "reasoning_effort": self.effort, "cache_key": key,
                                        "image_sha256": digest, "status": status, "estimate_occluded": estimate_occluded}}
+                if report_confidence:
+                    record["metadata"]["report_confidence"] = True
                 save_json(cache_file, record)
                 records.append(record)
         return Labels(records, root)

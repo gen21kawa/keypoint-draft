@@ -58,6 +58,9 @@ def clean_config(data, *, demo):
     estimate_occluded = data.get("estimate_occluded", False)
     if not isinstance(estimate_occluded, bool):
         raise ValueError("Choose whether to estimate occluded keypoints.")
+    report_confidence = data.get("report_confidence", False)
+    if not isinstance(report_confidence, bool):
+        raise ValueError("Choose whether the model should report confidence.")
     provider, model, effort = field("provider"), field("model"), data.get("effort") or None
     if effort is not None and not isinstance(effort, str):
         raise ValueError("Choose a supported reasoning effort.")
@@ -72,6 +75,7 @@ def clean_config(data, *, demo):
         "keypoints": [{"name": name, "definition": p.get("definition", "").strip()} for name, p in zip(names, points)],
         **({"edges": edges} if edges else {}),
         **({"estimate_occluded": True} if estimate_occluded else {}),
+        **({"report_confidence": True} if report_confidence else {}),
     }
 
 
@@ -332,11 +336,16 @@ class Project:
         width, height = _read_size(path)
         saved = self._saved(db, row["id"], config["target"])
         points, annotated, removed = self._points(config, saved, self._edits(db, row["id"], config["target"]))
+        current = bool(saved and saved["recipe"] == model_recipe(config))
+        if not current or not config.get("report_confidence"):
+            # Keep previous positions available for review after changing the model or prompt.
+            for point in points.values():
+                point.pop("confidence", None)
         return {"id": row["id"], "name": row["name"], "width": width, "height": height,
                 "source_frame_idx": self.video_indices.get(row["name"]),
                 "removed_points": removed,
                 "points": points, "reviewed": bool(annotated and saved and saved["reviewed_names"] == _dump(sorted(points))),
-                "annotated": annotated, "model_current": bool(saved and saved["recipe"] == model_recipe(config)),
+                "annotated": annotated, "model_current": current,
                 "revision": row["revision"], "image_url": f"/api/image/{row['id']}?project_id={self.id}"}
 
     def frame(self, frame_id):

@@ -60,6 +60,7 @@ class ProviderTests(unittest.TestCase):
                 headers = {key.lower(): value for key, value in request.header_items()}
                 body = json.loads(request.data)
                 self.assertIn("Locate the white mouse.", str(body))
+                self.assertNotIn("confidence", str(body))
                 self.assertNotIn(self.session_key, request.full_url + str(body))
                 self.assertNotIn(self.session_key, next(self.cache.glob("*.json")).read_text())
                 self.assertTrue(request.full_url.startswith(providers.ENDPOINTS[provider]))
@@ -97,6 +98,37 @@ class ProviderTests(unittest.TestCase):
                 points = record["instances"][0]["keypoints"]
                 self.assertEqual((points["nose"]["x"], points["nose"]["y"]), (20, 10))
                 self.assertIsNone(points["ear"]["x"])
+
+    def test_all_four_adapters_request_and_read_numeric_confidence(self):
+        schema_paths = {
+            "openai": ["text", "format", "schema"],
+            "openrouter": ["response_format", "json_schema", "schema"],
+            "gemini": ["generationConfig", "responseJsonSchema"],
+            "anthropic": ["output_config", "format", "schema"],
+        }
+        proposal = json.loads(prediction("a.png"))
+        proposal["keypoints"]["nose"]["confidence"] = 0.82
+        proposal["keypoints"]["ear"]["confidence"] = 0
+        for entry in providers.provider_catalog():
+            provider, model = entry["id"], entry["default_model"]
+            response = envelope(provider, json.dumps(proposal))
+            with self.subTest(provider=provider), patch.object(providers, "_send", return_value=(200, json.dumps(response))) as send:
+                ann = Annotator(model, provider, cache_dir=self.cache, api_key=self.session_key)
+                record = ann.annotate(self.frames, "mouse", self.points, report_confidence=True).records[0]
+                body = json.loads(send.call_args.args[0].data)
+                self.assertIn("report confidence as a number from 0 to 1", str(body))
+                schema = body
+                for key in schema_paths[provider]:
+                    schema = schema[key]
+                point = schema["properties"]["keypoints"]["properties"]["nose"]
+                if "$ref" in point:
+                    point = schema["$defs"]["landmark"]
+                self.assertIn("confidence", point["required"])
+                self.assertEqual(point["properties"]["confidence"], {"type": "number"})
+                points = record["instances"][0]["keypoints"]
+                self.assertEqual(points["nose"]["confidence"], 0.82)
+                self.assertEqual(points["ear"]["confidence"], 0)
+                self.assertTrue(record["metadata"]["report_confidence"])
 
     def test_trial_batch_cache_resume_and_prompt_change(self):
         Image.new("RGB", (21, 11)).save(self.frames / "b.png")

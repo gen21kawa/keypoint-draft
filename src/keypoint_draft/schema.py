@@ -67,15 +67,12 @@ def empty_point(reason):
     return {"x": None, "y": None, "visibility": "unknown", "valid": False, "error": reason}
 
 
-def normalize_point(point, transform, *, estimate_occluded=False):
+def normalize_point(point, transform, *, estimate_occluded=False, report_confidence=False):
     if not isinstance(point, dict) or not {"x", "y", "visibility"} <= point.keys():
         return empty_point("missing_fields")
     visibility = point["visibility"]
     if visibility not in VISIBILITY:
         return empty_point("unknown_visibility")
-    confidence = point.get("confidence")
-    if confidence is not None and (not number(confidence) or not 0 <= confidence <= 1):
-        return empty_point("invalid_confidence")
     x, y = point["x"], point["y"]
     inferred = estimate_occluded and visibility == "occluded" and (x, y) != (None, None)
     if visibility == "visible" or inferred:
@@ -98,12 +95,14 @@ def normalize_point(point, transform, *, estimate_occluded=False):
     elif x is not None or y is not None:
         return empty_point("coordinates_for_nonvisible_point")
     result = {"x": x, "y": y, "visibility": visibility, "valid": True}
-    if confidence is not None:
+    # Keep usable coordinates when the requested score is missing or malformed.
+    confidence = point.get("confidence") if report_confidence else None
+    if number(confidence) and 0 <= confidence <= 1 and (x is not None or confidence == 0):
         result["confidence"] = confidence
     return result
 
 
-def parse_points(text, names, image_id, instance_id, transform, *, estimate_occluded=False):
+def parse_points(text, names, image_id, instance_id, transform, *, estimate_occluded=False, report_confidence=False):
     try:
         body = json_object(text)
         if body.get("image") != image_id or body.get("instance_id") != instance_id:
@@ -113,7 +112,8 @@ def parse_points(text, names, image_id, instance_id, transform, *, estimate_occl
             raise ValueError("unexpected_keypoints")
     except (ValueError, TypeError, AttributeError) as error:
         return {name: empty_point("invalid_response") for name in names}, "invalid_response", str(error)
-    points = {name: normalize_point(proposed[name], transform, estimate_occluded=estimate_occluded) if name in proposed
+    points = {name: normalize_point(proposed[name], transform, estimate_occluded=estimate_occluded,
+                                    report_confidence=report_confidence) if name in proposed
               else empty_point("missing_keypoint") for name in names}
     status = "ok" if all(p["valid"] for p in points.values()) else "invalid_points"
     return points, status, None

@@ -306,6 +306,7 @@ def create_app(*, demo_dir=None):
             labels = engine.annotate([path], animal=config["target"], keypoints=definitions,
                                      instructions=config["prompt"], image_root=active.root,
                                      estimate_occluded=config.get("estimate_occluded", False),
+                                     report_confidence=config.get("report_confidence", False),
                                      on_send=begin_cost, on_cost=record_cost)
             record = labels.records[0]
         active.submit(frame_id, record, config, replace_edits_through=start_revision)
