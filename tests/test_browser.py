@@ -263,6 +263,55 @@ class BrowserTests(unittest.TestCase):
         self.assertFalse(self.project()["frames"][0]["annotated"])
         self.assertEqual(self.errors, [])
 
+    def test_run_all_previews_the_whole_project_and_keeps_manual_placements(self):
+        from PIL import Image
+        from playwright.sync_api import expect
+
+        images = self.demo_dir / "frames"
+        images.mkdir(parents=True)
+        for name in ("a.png", "b.png"):
+            Image.new("RGB", (80, 60)).save(images / name)
+        page = self.page
+        dispatches = []
+        page.on("request", lambda req: dispatches.append(req.post_data_json)
+                if req.url.endswith("/api/run-all") else None)
+        self.open_demo()
+        self.wait_for_save(lambda: page.mouse.click(*self.screen_point(12, 14)))
+        manual = self.frame()["points"]["nose"]
+        needing_attention = sum(f["needs_attention"] for f in self.project()["frames"])
+        self.assertLess(needing_attention, 6)
+        page.locator("#attention").check()
+        expect(page.locator("#frames option")).to_have_count(needing_attention)
+        batch = page.locator("#run-all")
+        dialog = page.locator("#batch-dialog")
+        with page.expect_response("**/api/run-all/preview") as response:
+            batch.click()
+        preview = response.value.json()
+        self.assertEqual([preview[k] for k in ("total", "pending", "current")], [6, 2, 4])
+        expect(dialog).to_be_visible()
+        page.locator("#cancel-batch").click()
+        expect(dialog).to_be_hidden()
+        self.assertEqual(dispatches, [])
+        self.assertIsNone(self.project()["costs"]["last_run"])
+
+        batch.click()
+        page.locator("#confirm-batch").click()
+        expect(page.locator("#review-summary")).to_contain_text("6 annotated")
+        expect(batch).to_be_enabled()
+        self.assertEqual(len(dispatches), 1)
+        state = page.request.get(self.base_url + "/api/state").json()
+        self.assertEqual((state["job"]["done"], state["job"]["total"]), (2, 2))
+        self.assertIsNone(state["job"]["error"])
+        self.assertEqual(self.frame()["points"]["nose"], manual)
+        batch.click()
+        expect(dialog).to_be_visible()
+        self.assertFalse(page.locator("#confirm-batch").is_visible()
+                         and page.locator("#confirm-batch").is_enabled())
+        page.keyboard.press("Escape")
+        expect(dialog).to_be_hidden()
+        self.assertEqual(len(dispatches), 1)
+        self.assertEqual(self.errors, [])
+
     def test_review_reopen_and_export(self):
         import numpy as np
         import pandas as pd

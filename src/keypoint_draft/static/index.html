@@ -20,7 +20,7 @@
 </header>
 <main>
   <div id="error" role="alert" hidden><span id="error-text"></span><button type="button" id="dismiss-error" aria-label="Dismiss error">×</button></div>
-  <div id="progress" role="status" hidden><span class="spinner" aria-hidden="true"></span><span id="progress-text"></span></div>
+  <div id="progress" hidden><span class="spinner" aria-hidden="true"></span><span id="progress-text" role="status"></span><button id="stop-batch" class="secondary" type="button" hidden>Stop after this frame</button></div>
   <section class="page" id="setup" aria-labelledby="setup-title">
     <div class="page-head"><div><h1 id="setup-title">Project setup</h1><p>Open a folder of still images, choose frames from a video, or try the mouse demo.</p></div></div>
     <div class="start-grid">
@@ -88,11 +88,12 @@
         <div class="viewer-bar"><div class="tool-group"><button class="icon-button" id="zoom-out" aria-label="Zoom out">−</button><button id="zoom-fit" class="flat mono" title="Reset zoom to fit">Fit</button><button class="icon-button" id="zoom-in" aria-label="Zoom in">+</button><button id="pan" class="flat" aria-pressed="false" title="Drag to pan the zoomed image">Pan</button></div><label class="check"><input type="checkbox" id="show-names" checked>Show names</label><span class="mono" id="dimensions"></span></div>
       </section>
       <aside class="panel landmark-panel">
-        <section class="frame-model" aria-label="Model for current frame">
+        <section class="frame-model" aria-label="Model annotation">
           <div class="landmark-head"><h2>Model</h2><button class="flat" type="button" id="change-model">Change model</button></div>
           <p id="active-model"></p>
           <button class="secondary" id="run-model" aria-describedby="model-hint">Run model</button>
           <p id="model-hint" class="field-hint"></p>
+          <button type="button" class="secondary" id="run-all" aria-haspopup="dialog">Run all…</button>
           <div id="last-run-cost" hidden>
             <strong>Last model run</strong>
             <span id="run-cost-amount"></span>
@@ -119,6 +120,17 @@
   </section>
   <div id="notice" role="status" hidden></div>
 </main>
+<dialog id="batch-dialog" aria-labelledby="batch-title" aria-describedby="batch-summary batch-model batch-cost">
+  <h2 id="batch-title">Run model on all frames?</h2>
+  <p id="batch-summary"></p>
+  <p id="batch-model"></p>
+  <p id="batch-cost"></p>
+  <p id="batch-edits" class="field-hint">Your manual point edits are preserved.</p>
+  <div class="folder-footer">
+    <button type="button" class="secondary" id="cancel-batch" autofocus>Cancel</button>
+    <button type="button" class="primary" id="confirm-batch">Run all</button>
+  </div>
+</dialog>
 <dialog id="video-dialog" aria-labelledby="video-title">
   <h2 id="video-title">Choose video frames</h2>
   <form id="video-path-form">
@@ -138,6 +150,7 @@
         <option value="uniform">Evenly spaced</option>
         <option value="diverse">Visually diverse</option>
         <option value="exact">Exact frame numbers</option>
+        <option value="all">All frames</option>
       </select>
       <span id="video-method-help" class="field-hint"></span>
       <div id="sample-video-frames"><label for="video-count">Number of frames</label>

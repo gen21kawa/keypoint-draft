@@ -136,6 +136,7 @@ input[type=checkbox], input[type=radio] { accent-color: var(--green); }
 #save-status { font-size:.74rem; color:var(--green); }
 .attention { border-top:1px solid var(--line); padding-top:14px; margin:2px 0 12px; align-items:flex-start; }
 #accept, #run-model { width:100%; }
+#run-all { margin:8px 0; min-height:32px; padding:4px 12px; font-size:.87rem; }
 .frame-model { padding-bottom:10px; margin-bottom:14px; border-bottom:1px solid var(--line); }
 #last-run-cost { display:grid; gap:1px; margin-bottom:4px; font-size:.85rem; font-variant-numeric:tabular-nums; }
 #run-cost-source { color:var(--muted); overflow-wrap:anywhere; }
@@ -157,6 +158,9 @@ legend { padding:0; margin-bottom:11px; }
 .result, #error, #progress, #notice { border-radius:7px; padding:11px 15px; background:var(--soft); color:var(--green); font-size:.9rem; }
 .result { margin-top:15px; overflow-wrap:anywhere; }
 #error, #progress { display:flex; align-items:center; gap:10px; margin-top:15px; }
+#progress { flex-wrap:wrap; }
+#progress-text { flex:1 1 14rem; overflow-wrap:anywhere; }
+#stop-batch { min-height:32px; padding:4px 10px; font-size:.85rem; }
 #error { background:#fff1e9; color:#853b21; border:1px solid #e7c4ad; }
 #error button { margin-left:auto; background:transparent; color:inherit; font-size:1.25rem; }
 #notice { position:fixed; bottom:18px; left:50%; transform:translateX(-50%); z-index:2; border:1px solid #a5bd9e; box-shadow:0 3px 15px #13241b18; max-width:90%; }
@@ -193,9 +197,11 @@ legend { padding:0; margin-bottom:11px; }
 #pan[aria-pressed=true] { background:var(--soft); }
 #stage.pan-mode, #stage.pan-mode * { cursor:grab; }
 html[aria-busy=true] body { cursor:progress; }
-#folder-picker, #native-picker-wait, #video-dialog { width:min(520px,calc(100% - 28px)); max-height:calc(100% - 32px); margin:auto; padding:22px; overflow:auto; color:var(--ink); border:1px solid var(--line); border-radius:12px; background:var(--panel); box-shadow:0 20px 70px #17282035; }
-#folder-picker::backdrop, #native-picker-wait::backdrop, #video-dialog::backdrop { background:#15231dcc; }
-#folder-picker h2, #native-picker-wait h2, #video-dialog h2 { margin-bottom:16px; }
+dialog { width:min(520px,calc(100% - 28px)); max-height:calc(100% - 32px); margin:auto; padding:22px; overflow:auto; color:var(--ink); border:1px solid var(--line); border-radius:12px; background:var(--panel); box-shadow:0 20px 70px #17282035; }
+dialog::backdrop { background:#15231dcc; }
+dialog h2 { margin-bottom:16px; }
+#batch-dialog p { margin-top:8px; overflow-wrap:anywhere; }
+#batch-model { font-weight:600; color:var(--ink); }
 .folder-toolbar, .folder-footer { display:flex; gap:8px; align-items:center; }
 .folder-toolbar { margin:12px 0 8px; }
 .folder-toolbar .secondary, #folder-location { font-size:.86rem; min-height:34px; padding:5px 9px; }

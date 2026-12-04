@@ -22,6 +22,7 @@ class VideoBrowserTests(unittest.TestCase):
                         "testsrc2=size=96x64:rate=4:duration=3", "-c:v", "ffv1", str(self.video)], check=True)
         self.runs = []
         self.page.route("**/api/run", lambda route: (self.runs.append(route.request), route.abort()))
+        self.page.route("**/api/run-all", lambda route: (self.runs.append(route.request), route.abort()))
 
     def open_method(self, button):
         with self.page.expect_response("**/api/video/open") as response:
@@ -67,6 +68,14 @@ class VideoBrowserTests(unittest.TestCase):
         expect(page.locator("#review-summary")).to_contain_text(self.video.name)
         expect(page.locator("#frames option")).to_have_text(["Frame 0", "Frame 4"])
         expect(page.locator("#frame-count")).to_have_text("1 / 2")
+        with page.expect_response("**/api/run-all/preview") as preview:
+            page.locator("#run-all").click()
+        counts = preview.value.json()
+        self.assertEqual((counts["total"], counts["pending"]), (2, 2))
+        dialog = page.locator("#batch-dialog")
+        expect(dialog).to_contain_text(self.app.project()["config"]["model"])
+        page.locator("#cancel-batch").click()
+        expect(dialog).to_be_hidden()
         page.get_by_role("button", name="Next frame").click()
         expect(page.locator("#stage")).to_have_attribute("aria-label", "Editable landmarks on Frame 4")
         expect(page.locator("#frame-count")).to_have_text("2 / 2")
@@ -111,6 +120,12 @@ class VideoBrowserTests(unittest.TestCase):
         final = {f["name"] for f in self.app.project()["frames"]}
         self.assertTrue(first.issubset(final))
         self.assertGreaterEqual(len(final), 5)
+        page.get_by_role("button", name="Open video…").click()
+        page.locator("#video-method").select_option("all")
+        expect(page.locator("#video-count")).to_be_hidden()
+        req = self.open_method("Add frames")
+        self.assertEqual(req["method"], "all")
+        self.assertEqual([f["source_frame_idx"] for f in self.app.project()["frames"]], list(range(12)))
         self.assertEqual(self.app.project()["config"]["target"], "awake mouse")
         self.assertEqual(self.runs, [])
         self.assertEqual(self.app.errors, [])

@@ -15,6 +15,7 @@ let requestedModels = false;
 let customModelChosen = false;
 let view = 'setup';
 let frame = null;
+let frameOptionIds = null;
 let selected = null;
 let dirty = false;
 let formConfigId = null;
@@ -27,6 +28,8 @@ let imageReady = false;
 let pollTimer, noticeTimer;
 const picker = $('folder-picker');
 const nativeWait = $('native-picker-wait');
+const batchDialog = $('batch-dialog');
+let batchRequest = null;
 let currentFolder = null;
 let folderRequest = 0;
 let nativeRequest = 0;
@@ -87,7 +90,10 @@ async function act(operation) {
 const project = () => state.project;
 const framePath = id => `/api/frame/${id}?project_id=${encodeURIComponent(project().id)}`;
 const selection = name => document.querySelector(`input[name="${name}"]:checked`).value;
-const itemList = () => (project()?.frames || []).filter(f => !$('attention').checked || f.needs_attention);
+function itemList() {
+  const frames = project()?.frames || [];
+  return $('attention').checked ? frames.filter(f => f.needs_attention) : frames;
+}
 const frameLabel = f => Number.isInteger(f.source_frame_idx) ? `Frame ${f.source_frame_idx}` : f.name;
 const countText = (n, noun = 'frame') => `${n} ${noun}${n === 1 ? '' : 's'}`;
 
@@ -115,11 +121,14 @@ async function go(next) {
 }
 
 async function applyState(newState, startedRun = false) {
-  const completed = (state.job.running || startedRun) && !newState.job.running && newState.job.frame_id != null;
+  const previousJob = state.job;
+  const job = newState.job;
+  const completed = (previousJob.running || startedRun) && !job.running && job.mode != null;
   const changed = (project()?.id ?? null) !== (newState.project?.id ?? null);
   state = newState;
   if (changed) {
     frame = null;
+    frameOptionIds = null;
     selected = null;
     dirty = false;
     zoom = 1;
@@ -144,11 +153,14 @@ async function applyState(newState, startedRun = false) {
   updateExport();
   syncActions();
   updateProgress();
+  if (job.mode === 'all' && !changed && view === 'review' && (completed || job.done !== previousJob.done)) {
+    // Several frames can finish between polls. Keep the current frame when it still matches the filter.
+    await selectFrame(frame?.id);
+  }
   if (completed && !changed) {
-    const job = newState.job;
-    if (view === 'review' && frame?.id === job.frame_id) await selectFrame(frame.id);
+    if (job.mode === 'one' && view === 'review' && frame?.id === job.frame_id) await selectFrame(frame.id);
     if (job.error) showError(new Error(job.error));
-    else {
+    else if (job.mode === 'one') {
       const image = project().frames.find(f => f.id === job.frame_id);
       const lastRun = project().costs?.last_run;
       const details = lastRun?.frame_id === job.frame_id ? ' · ' + runCostText(lastRun) : '';
@@ -184,6 +196,7 @@ function syncActions() {
   for (const tab of document.querySelectorAll('.nav')) tab.disabled = tab.dataset.view !== 'setup' && !project();
   for (const id of ['open-btn', 'open-video', 'browse-btn', 'demo', 'save-settings', 'start-annotation', 'change-model']) $(id).disabled = running;
   $('run-model').disabled = running || !imageReady || !frame;
+  $('run-all').disabled = running || !project()?.frames.length;
   const index = itemList().findIndex(f => f.id === frame?.id);
   $('prev').disabled = index <= 0;
   $('next').disabled = index < 0 || index >= itemList().length - 1;
@@ -482,15 +495,57 @@ async function runModel() {
   await applyState(await request('/api/run', body), true);
 }
 
+async function previewBatch() {
+  if (view !== 'review' || state.job.running) return;
+  const {id, config_id, config, video_source} = project();
+  const preview = await request('/api/run-all/preview', {project_id: id, config_id});
+  const scope = video_source ? countText(preview.total, 'selected video frame') : countText(preview.total, 'image') + ' in this folder';
+  $('batch-summary').textContent = `${scope} · ${preview.pending} to process · ${preview.current} already up to date`;
+  const provider = providers.find(p => p.id === config.provider)?.name || 'Offline demo';
+  $('batch-model').textContent = [provider, config.model, config.effort].filter(Boolean).join(' · ');
+  $('batch-cost').textContent = !preview.pending ? 'All frames already have predictions for these settings.' :
+    config.provider === 'mock' ? 'The offline demo runs locally for $0.' :
+    `Up to ${countText(preview.pending, 'API request')} may be sent to ${provider}. Provider charges apply. Saved predictions are reused when available.`;
+  $('batch-edits').hidden = !preview.pending;
+  $('cancel-batch').textContent = preview.pending ? 'Cancel' : 'Close';
+  $('confirm-batch').hidden = !preview.pending;
+  $('confirm-batch').disabled = !preview.pending;
+  $('confirm-batch').textContent = 'Run ' + countText(preview.pending);
+  batchRequest = preview.pending ? {project_id: id, config_id, token: preview.token} : null;
+  batchDialog.showModal();
+}
+
+async function startBatch() {
+  if (!batchDialog.open || !batchRequest) return;
+  const body = batchRequest;
+  batchDialog.close();
+  $('error').hidden = true;
+  await applyState(await request('/api/run-all', body), true);
+}
+
 function updateProgress() {
   clearTimeout(pollTimer);
   const job = state.job || {};
-  $('progress').hidden = !job.running;
-  if (job.running) {
-    const image = project()?.frames.find(f => f.id === job.frame_id);
+  const batch = job.mode === 'all';
+  $('progress').hidden = !job.running && !batch;
+  $('progress').querySelector('.spinner').hidden = !job.running;
+  $('stop-batch').hidden = !(job.running && batch);
+  $('stop-batch').disabled = !!job.stopping;
+  const image = project()?.frames.find(f => f.id === job.frame_id);
+  if (batch) {
+    let status;
+    if (job.running) {
+      status = job.stopping ? 'Stopping after the current frame' : image ? `Processing ${frameLabel(image)}` : 'Starting batch';
+    } else {
+      status = job.error ? `Batch interrupted${image ? ' on ' + frameLabel(image) : ''}` :
+        job.stopped ? 'Batch stopped' : 'Batch finished';
+    }
+    const retry = !job.running && (job.stopped || job.error) ? ' · Choose Run all to resume.' : '';
+    $('progress-text').textContent = `${status} · ${job.done} of ${countText(job.total)} complete${retry}`;
+  } else if (job.running) {
     $('progress-text').textContent = `Running model on ${image ? frameLabel(image) : 'the selected frame'}…`;
-    pollTimer = setTimeout(poll, 550);
   }
+  if (job.running) pollTimer = setTimeout(poll, 550);
 }
 
 async function poll() {
@@ -509,10 +564,16 @@ async function refresh() {
 
 function updateFrameOptions() {
   const visible = itemList();
-  $('frames').replaceChildren(...visible.map(f => new Option(frameLabel(f), String(f.id))));
+  const menu = $('frames');
+  if (visible.length !== frameOptionIds?.length || visible.some((f, i) => f.id !== frameOptionIds[i])) {
+    const options = document.createDocumentFragment();
+    for (const f of visible) options.append(new Option(frameLabel(f), String(f.id)));
+    menu.replaceChildren(options);
+    frameOptionIds = visible.map(f => f.id);
+  }
   const index = visible.findIndex(f => f.id === frame?.id);
-  if (index >= 0) $('frames').value = String(frame.id);
-  $('frames').disabled = !visible.length;
+  if (index >= 0 && menu.selectedIndex !== index) menu.selectedIndex = index;
+  menu.disabled = !visible.length;
   $('frame-count').textContent = visible.length ? `${Math.max(index + 1, 1)} / ${visible.length}` : '0 / 0';
 }
 
@@ -850,6 +911,16 @@ $('custom-model').oninput = () => { customModelChosen = true; updateEfforts($('e
 $('save-settings').onclick = () => act(async () => { await saveSettings(); notice('Settings saved.'); });
 $('settings').onsubmit = e => { e.preventDefault(); void act(startAnnotation); };
 $('run-model').onclick = () => act(runModel);
+$('run-all').onclick = () => act(previewBatch);
+$('cancel-batch').onclick = () => batchDialog.close();
+batchDialog.addEventListener('close', () => { batchRequest = null; });
+$('confirm-batch').onclick = () => act(startBatch);
+$('stop-batch').onclick = () => act(async () => {
+  const {job} = state;
+  if (job.running && job.mode === 'all' && !job.stopping) {
+    await applyState(await request('/api/run-all/stop', {project_id: project().id, job_id: job.id}));
+  }
+});
 $('change-model').onclick = () => act(async () => {
   await go('setup');
   requestAnimationFrame(() => $('model').focus());
@@ -876,7 +947,7 @@ $('dismiss-error').onclick = () => { $('error').hidden = true; };
 $('export-form').oninput = () => { $('export-result').hidden = true; updateExport(); };
 $('export-form').onsubmit = e => { e.preventDefault(); void act(exportLabels); };
 document.addEventListener('keydown', e => {
-  if (view !== 'review' || busy || drag || e.repeat || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return;
+  if (view !== 'review' || busy || drag || batchDialog.open || e.repeat || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return;
   if (e.target.closest('input, textarea, select, [contenteditable=true]')) return;
   const shortcuts = {ArrowLeft: () => navigate(-1), ArrowRight: () => navigate(1), Enter: accept, a: accept};
   if (e.key === 'Enter' && e.target.closest('button, a')) return;
@@ -887,6 +958,6 @@ void act(async () => {
   const [catalog, data] = await Promise.all([request('/api/providers'), request('/api/state')]);
   providers = catalog;
   await applyState(data);
-  if (project()?.counts.all) await go('review');
+  if (project()?.counts.all || state.job.mode === 'all') await go('review');
   else if (project()) setView('setup');
 });

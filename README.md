@@ -7,7 +7,7 @@ Draft landmarks on images or selected video frames with a vision-language model,
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/) once, then run this command on macOS, Windows, or Linux:
 
 ```sh
-uvx --python 3.12 --from https://github.com/gen21kawa/keypoint-draft/archive/refs/tags/v0.5.0.zip keypoint-draft
+uvx --python 3.12 --from https://github.com/gen21kawa/keypoint-draft/archive/refs/tags/v0.6.0.zip keypoint-draft
 ```
 
 Your default browser opens the editor. The first launch downloads Python and the required libraries. Choose **Try demo** to review four mouse drawings and export labels without an API key. Keep the terminal open while working. Press Ctrl+C there to exit.
@@ -23,6 +23,7 @@ In Setup, choose **Open video…**, then **Browse…** to select a local recordi
 - **Evenly spaced** samples across the recording. Choose how many frames you want.
 - **Exact frame numbers** accepts a comma-separated list. Frame numbering starts at 0. Use the slider or enter a number to preview a frame and add it to the list.
 - **Visually diverse** compares small RGB thumbnails from across the recording. It clusters similar-looking frames and selects examples near the cluster centers. For long videos it examines up to 512 candidates. Appearance includes the background as well as the subject.
+- **All frames** extracts the entire recording as local frame images.
 
 Choose **Extract frames**, then configure the keypoints and choose **Start annotation**. The source video stays on your computer. **Run model** sends only the displayed extracted frame. Reopen the same video to resume, or add more frames to its saved selection. Frame PNGs and project data are saved beside the recording in a folder ending in `.keypoint-draft-video`. A changed recording gets its own version.
 
@@ -35,7 +36,8 @@ Choose **Extract frames**, then configure the keypoints and choose **Start annot
 3. Choose a provider. Setup loads its catalog of compatible vision models, newest first using the published creation or release date. Undated entries appear last. OpenAI, Gemini, and Claude need an API key to list models for your account. OpenRouter also offers a public list. To refresh with your account, paste a key in the masked field and click **Refresh models**, or set the environment variable before launching. Bundled choices are available offline. You can always select **Custom model…** and type an exact ID. Catalog lookups request model metadata only.
    Select a reasoning effort or keep the provider default. Changing or refreshing the list preserves your selected model.
    **Estimate occluded keypoints** is off by default. Turn it on to let the model estimate an in-frame landmark from visible anatomy. The editor labels such points **Estimated**. Out-of-view landmarks and hidden landmarks the model cannot locate stay empty.
-4. Choose **Start annotation** to open the editor locally. Place landmarks by hand or click **Run model** on the displayed frame. Only that button can send an image and prompt to your chosen provider. Opening a folder, advancing, accepting, and exporting do not call a model. Run model updates points you already placed when it has a valid position for them. A missing prediction leaves your placement intact. Edits you make during a run take precedence. Repeating a run with matching settings reapplies the saved prediction without another API call. Use **Change model** to return to Setup, then **Start annotation** to resume the same frame.
+4. Choose **Start annotation** to open the editor locally. Place landmarks by hand or click **Run model** on the displayed frame. Run model updates points you already placed when it has a valid position for them. A missing prediction leaves your placement intact. Edits you make during a run take precedence. Repeating a single-frame run with matching settings reapplies the saved prediction without another API call. Use **Change model** to return to Setup, then **Start annotation** to resume the same frame.
+   Choose **Run all…** to process every image in the folder or every extracted frame of a video, including frames outside the current review filter. The preview shows the model, the number of matching saved predictions, and the maximum number of API requests. Confirm to start. Run all keeps manual corrections and saves each new prediction for review. You can stop after the current frame. If a run stops or encounters an error, choose **Run all…** again to pick up the remaining frames.
 5. In **Annotation**, drag a point, select a landmark and click to place it, or choose **Mark invisible**. Zoom in for precision. Use the arrow keys to move between frames and A to accept and advance. The missing-point filter helps you find frames that need attention.
 6. In **Export**, choose all annotated frames or reviewed frames only. The displayed count is the number of frames that will be written. Choose SLEAP or DeepLabCut and use the resulting local path to open your labels.
 
@@ -58,7 +60,7 @@ Use the prompt for camera orientation, subject identification, and anatomical cu
 
 ## Annotation costs
 
-After each **Run model**, the editor shows the cost in USD alongside the frame and model. **Project total** adds the costs across frames and models for that image folder or video project. It is saved locally and available when you reopen the project. Reapplying a saved prediction and running the offline demo each cost $0.
+After each model request, including during **Run all**, the editor shows the latest cost in USD alongside the frame and model. **Project total** adds the costs across frames and models for that image folder or video project. It is saved locally and available when you reopen the project. Reapplying a saved prediction and running the offline demo each cost $0.
 
 OpenRouter supplies a charge in its response. If you bring your own provider key through OpenRouter, the editor combines its fee with the reported upstream inference cost when both are available. Direct OpenAI, Gemini, and Claude requests use token counts and published standard API rates to estimate cost. Account discounts, free tiers, and credits can change what you pay. [OpenRouter usage accounting](https://openrouter.ai/docs/cookbook/administration/usage-accounting) · [OpenAI pricing](https://developers.openai.com/api/docs/pricing) · [Gemini pricing](https://ai.google.dev/gemini-api/docs/pricing) · [Claude pricing](https://platform.claude.com/docs/en/about-claude/pricing)
 

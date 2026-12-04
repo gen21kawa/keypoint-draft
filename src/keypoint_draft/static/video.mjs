@@ -70,15 +70,17 @@ export function setupVideoPicker({request, browse, project, saveCurrentSettings,
   function selectMethod() {
     const method = $('video-method').value;
     const exact = method === 'exact';
-    $('sample-video-frames').hidden = exact;
+    const sample = method === 'uniform' || method === 'diverse';
+    $('sample-video-frames').hidden = !sample;
     $('exact-video-frames').hidden = !exact;
-    $('video-count').disabled = exact;
+    $('video-count').disabled = !sample;
     $('video-indices').disabled = !exact;
     $('preview-index').disabled = !exact;
     $('video-method-help').textContent = {
       uniform: 'Sample across the length of the recording.',
       diverse: 'Sample frames with different visual appearances.',
-      exact: 'Frame numbers start at zero.'
+      exact: 'Frame numbers start at zero.',
+      all: 'Extract every frame as a local image.'
     }[method];
     preview();
   }
@@ -141,7 +143,7 @@ export function setupVideoPicker({request, browse, project, saveCurrentSettings,
       const indices = exactNumbers();
       if (!indices?.length) return;
       body.indices = indices;
-    } else if (method !== 'resume') body.count = $('video-count').valueAsNumber;
+    } else if (method === 'uniform' || method === 'diverse') body.count = $('video-count').valueAsNumber;
     setOperation('open');
     status(method === 'resume' ? 'Opening saved frames…' : 'Selecting and extracting frames locally…');
     try {
