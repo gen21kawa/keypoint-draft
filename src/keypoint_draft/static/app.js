@@ -1,5 +1,5 @@
 import {setupVideoPicker} from './video.mjs';
-import {fittedScale, formatLandmarks, parseLandmarks, pixelPoint} from './geometry.mjs';
+import {fittedScale, formatLandmarks, parseLandmarks, pixelPoint, zoomCenter} from './geometry.mjs';
 import {projectCostText, runCostText} from './costs.mjs';
 import {readPromptFile} from './prompt.mjs';
 
@@ -22,6 +22,7 @@ let formConfigId = null;
 let formEdges = [];
 let busy = false;
 let zoom = 1;
+let viewCenter = null;
 let drag = null;
 let panMode = false;
 let imageReady = false;
@@ -131,7 +132,7 @@ async function applyState(newState, startedRun = false) {
     frameOptionIds = null;
     selected = null;
     dirty = false;
-    zoom = 1;
+    resetCamera();
     $('attention').checked = false;
     $('api-key').value = '';
     $('export-result').hidden = true;
@@ -197,11 +198,20 @@ function syncActions() {
   for (const id of ['open-btn', 'open-video', 'browse-btn', 'demo', 'save-settings', 'start-annotation', 'change-model']) $(id).disabled = running;
   $('run-model').disabled = running || !imageReady || !frame;
   $('run-all').disabled = running || !project()?.frames.length;
+  const hasSkeleton = !!project()?.config.edges?.length;
+  $('show-skeleton').disabled = !hasSkeleton;
+  $('skeleton-toggle').title = hasSkeleton ? 'Show connections between placed keypoints' : 'Import a skeleton in Setup to show connections';
   const index = itemList().findIndex(f => f.id === frame?.id);
   $('prev').disabled = index <= 0;
   $('next').disabled = index < 0 || index >= itemList().length - 1;
   $('accept').disabled = !imageReady || !frame?.annotated;
-  $('invisible').disabled = !imageReady || !frame || !selected;
+  const point = frame?.points[selected];
+  const restore = removedPosition(selected);
+  const pointAction = $('invisible');
+  pointAction.textContent = restore ? 'Restore point' : hasXY(point) ? 'Remove point' : 'Mark invisible';
+  pointAction.disabled = !imageReady || !point || (point.visibility === 'invisible' && !restore);
+  if (restore) pointAction.removeAttribute('aria-keyshortcuts');
+  else pointAction.setAttribute('aria-keyshortcuts', 'Delete Backspace');
   $('zoom-out').disabled = !frame || zoom <= 1;
   $('zoom-in').disabled = !frame || zoom >= 8;
   $('zoom-fit').disabled = !frame;
@@ -584,8 +594,7 @@ async function selectFrame(id) {
   frame = next ? await request(framePath(next.id)) : null;
   if (changed) {
     selected = null;
-    zoom = 1;
-    setPan(false);
+    resetCamera();
   }
   renderFrame();
 }
@@ -606,6 +615,7 @@ function renderFrame() {
   const points = frame?.points || {};
   if (!selected || !Object.hasOwn(points, selected)) selected = orderedNames()[0] || null;
   if (frame) {
+    $('viewport').style.setProperty('--frame-aspect', `${frame.width} / ${frame.height}`);
     $('stage').setAttribute('viewBox', `-0.5 -0.5 ${frame.width} ${frame.height}`);
     $('stage').setAttribute('aria-label', 'Editable landmarks on ' + frameLabel(frame));
     if ($('frame-image').getAttribute('href') !== frame.image_url) loadImage(frame);
@@ -662,6 +672,7 @@ function renderList() {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'point-row' + (name === selected ? ' active' : '');
+    button.dataset.name = name;
     button.setAttribute('aria-pressed', String(name === selected));
     button.addEventListener('click', () => {
       if (busy || drag) return;
@@ -683,12 +694,30 @@ function renderList() {
   }));
 }
 
+function imageCenter() {
+  return {x: (frame.width - 1) / 2, y: (frame.height - 1) / 2};
+}
+
+function stageScale() {
+  const viewport = $('viewport');
+  return fittedScale(frame.width, frame.height, viewport.clientWidth, viewport.clientHeight, zoom);
+}
+
+function positionStage(scale) {
+  const center = viewCenter || imageCenter();
+  const stage = $('stage'), viewport = $('viewport');
+  // The first pixel center lies half an image pixel in from the SVG edge.
+  stage.style.left = (viewport.clientWidth / 2 - (center.x + 0.5) * scale) + 'px';
+  stage.style.top = (viewport.clientHeight / 2 - (center.y + 0.5) * scale) + 'px';
+}
+
 function layoutStage() {
   if (!frame || view !== 'review') return;
-  const viewport = $('viewport');
-  const scale = fittedScale(frame.width, frame.height, viewport.clientWidth, viewport.clientHeight, zoom);
-  $('stage').style.width = frame.width * scale + 'px';
-  $('stage').style.height = frame.height * scale + 'px';
+  const scale = stageScale();
+  const stage = $('stage');
+  stage.style.width = frame.width * scale + 'px';
+  stage.style.height = frame.height * scale + 'px';
+  positionStage(scale);
   $('zoom-fit').textContent = zoom === 1 ? 'Fit' : Math.round(zoom * 100) + '%';
   drawMarkers();
 }
@@ -708,7 +737,8 @@ function drawMarkers() {
   const scale = $('stage').getBoundingClientRect().width / frame.width;
   if (!scale) return;
   const currentPoint = name => drag?.name === name && drag.point ? drag.point : frame.points[name];
-  for (const [source, target] of project().config.edges || []) {
+  const edges = $('show-skeleton').checked ? (project().config.edges || []) : [];
+  for (const [source, target] of edges) {
     const a = currentPoint(source), b = currentPoint(target);
     if (hasXY(a) && hasXY(b)) connections.append(svgEl('line', {x1: a.x, y1: a.y, x2: b.x, y2: b.y}));
   }
@@ -742,52 +772,91 @@ function setPan(on) {
   $('stage').classList.toggle('pan-mode', on);
 }
 
+function resetCamera() {
+  zoom = 1;
+  viewCenter = null;
+  setPan(false);
+}
+
 function pointerStart(event) {
-  if (busy || drag || !frame || !imageReady || event.button !== 0) return;
-  if (panMode) {
-    drag = {pan: true, startX: event.clientX, startY: event.clientY,
-      left: $('viewport').scrollLeft, top: $('viewport').scrollTop};
+  if (busy || drag || !frame || !imageReady || event.ctrlKey || (event.button !== 0 && event.button !== 1)) return;
+  const stage = $('stage');
+  const onImage = stage.contains(event.target);
+  const hit = event.target.closest('[data-name]')?.getAttribute('data-name');
+  if (event.altKey && event.button === 0 && onImage) {
+    const box = svgEl('rect', {fill: '#ffffff28', stroke: '#fff', 'stroke-width': 1.5,
+      'stroke-dasharray': '5 3', 'vector-effect': 'non-scaling-stroke', 'pointer-events': 'none'});
+    stage.append(box);
+    drag = {mode: 'region', origin: eventPoint(event), box};
+  } else if (panMode || event.button === 1 || !onImage) {
+    if (zoom <= 1) return;
+    drag = {mode: 'pan', center: viewCenter};
+  } else if (!hit) {
+    // A simple click places a point. A background drag pans without changing any label.
+    drag = {mode: 'background', center: viewCenter};
   } else {
-    const hit = event.target.closest('[data-name]')?.getAttribute('data-name');
-    if (!hit && !selected) return;
-    if (hit) selected = hit;
+    selected = hit;
     const p = eventPoint(event);
     // Preserve the offset when grabbing a point by its label or outer ring.
-    const offset = hit ? {x: frame.points[hit].x - p.x, y: frame.points[hit].y - p.y} : {x: 0, y: 0};
-    drag = {name: selected, offset, hit, startX: event.clientX, startY: event.clientY};
-    if (!hit) drag.point = {...p, valid: true, visibility: 'visible'};
-    renderList(); drawMarkers();
+    drag = {mode: 'point', name: hit, offset: {x: frame.points[hit].x - p.x, y: frame.points[hit].y - p.y}};
+    renderList(); drawMarkers(); syncActions();
   }
+  drag.startX = event.clientX;
+  drag.startY = event.clientY;
   drag.pointerId = event.pointerId;
-  $('stage').classList.add('dragging');
-  $('stage').setPointerCapture(event.pointerId);
+  stage.classList.add('dragging');
+  $('viewport').focus({preventScroll: true});
+  $('viewport').setPointerCapture(event.pointerId);
   event.preventDefault();
 }
 
 function pointerMove(event) {
   if (!drag || drag.pointerId !== event.pointerId) return;
-  if (drag.pan) {
-    $('viewport').scrollLeft = drag.left + drag.startX - event.clientX;
-    $('viewport').scrollTop = drag.top + drag.startY - event.clientY;
+  const dx = event.clientX - drag.startX, dy = event.clientY - drag.startY;
+  if (drag.mode === 'background' && Math.hypot(dx, dy) >= 4) drag.mode = 'pan';
+  if (drag.mode === 'pan') {
+    if (zoom > 1) {
+      const scale = stageScale();
+      viewCenter = pixelPoint(drag.center.x - dx / scale, drag.center.y - dy / scale, frame.width, frame.height);
+      positionStage(scale);
+    }
     return;
   }
+  if (drag.mode === 'background') return;
   const p = eventPoint(event);
+  if (drag.mode === 'region') {
+    const {box, origin} = drag;
+    box.setAttribute('x', Math.min(origin.x, p.x));
+    box.setAttribute('y', Math.min(origin.y, p.y));
+    box.setAttribute('width', Math.abs(origin.x - p.x));
+    box.setAttribute('height', Math.abs(origin.y - p.y));
+    return;
+  }
   drag.point = {...pixelPoint(p.x + drag.offset.x, p.y + drag.offset.y, frame.width, frame.height),
-    valid: true, visibility: drag.hit ? frame.points[drag.name].visibility : 'visible'};
+    valid: true, visibility: frame.points[drag.name].visibility};
   drawMarkers();
 }
 
 function pointerEnd(event, cancel = false) {
   if (!drag || drag.pointerId !== event.pointerId) return;
-  if (!cancel && !drag.pan) pointerMove(event);
+  if (!cancel) pointerMove(event);
   const finished = drag;
   drag = null;
   $('stage').classList.remove('dragging');
-  if ($('stage').hasPointerCapture(event.pointerId)) $('stage').releasePointerCapture(event.pointerId);
-  const tapped = Math.hypot(event.clientX - finished.startX, event.clientY - finished.startY) < 1;
-  if (cancel || finished.pan || (finished.hit && tapped)) {
-    drawMarkers(); return;
+  if ($('viewport').hasPointerCapture(event.pointerId)) $('viewport').releasePointerCapture(event.pointerId);
+  finished.box?.remove();
+  if (cancel) { drawMarkers(); return; }
+  const dx = Math.abs(event.clientX - finished.startX), dy = Math.abs(event.clientY - finished.startY);
+  if (finished.mode === 'region') {
+    if (dx >= 4 && dy >= 4) zoomToRegion(finished.origin, eventPoint(event));
+    return;
   }
+  if (finished.mode === 'pan') return;
+  if (finished.mode === 'background') {
+    if (selected) void act(() => edit({points: {[selected]: {...eventPoint(event), visibility: 'visible'}}}));
+    return;
+  }
+  if (Math.hypot(dx, dy) < 1) { drawMarkers(); return; }
   const {x, y, visibility} = finished.point;
   void act(() => edit({points: {[finished.name]: {x, y, visibility}}}));
 }
@@ -809,6 +878,40 @@ async function edit(change) {
   if (frame?.id === id) $('save-status').textContent = frame.reviewed ? 'Reviewed' : 'Saved';
 }
 
+function removedPosition(name) {
+  const removed = frame?.removed_points;
+  return removed && Object.hasOwn(removed, name) ? removed[name] : null;
+}
+
+function removePoint(name) {
+  if (!imageReady || !frame || !Object.hasOwn(frame.points, name) || frame.points[name].visibility === 'invisible') return;
+  return edit({points: {[name]: {x: null, y: null, visibility: 'invisible'}}});
+}
+
+function togglePoint(name) {
+  selected = name;
+  const prior = removedPosition(name);
+  return prior ? edit({points: {[name]: prior}}) : removePoint(name);
+}
+
+function toggleAtEvent(event) {
+  if (busy || drag || !frame || !imageReady) return;
+  let name = event.target.closest('[data-name]')?.getAttribute('data-name');
+  if (!name && event.currentTarget === $('stage')) {
+    // A removed marker no longer draws or intercepts ordinary placement clicks.
+    const transform = $('stage').getScreenCTM();
+    let nearest = 12;
+    for (const [candidate, position] of Object.entries(frame.removed_points || {})) {
+      const p = new DOMPoint(position.x, position.y).matrixTransform(transform);
+      const distance = Math.hypot(event.clientX - p.x, event.clientY - p.y);
+      if (distance <= nearest) { name = candidate; nearest = distance; }
+    }
+  }
+  if (!name) return;
+  event.preventDefault();
+  void act(() => togglePoint(name));
+}
+
 async function navigate(direction) {
   const visible = itemList();
   const index = visible.findIndex(f => f.id === frame?.id);
@@ -824,10 +927,51 @@ async function accept() {
   else notice('Frame reviewed. End of this selection.');
 }
 
-function changeZoom(next) {
-  zoom = Math.min(8, Math.max(1, next));
-  if (zoom === 1) setPan(false);
+function toolbarAnchor() {
+  const point = frame.points[selected];
+  const center = viewCenter || imageCenter();
+  const scale = stageScale();
+  if (hasXY(point) && Math.abs(point.x - center.x) * scale < $('viewport').clientWidth / 2
+      && Math.abs(point.y - center.y) * scale < $('viewport').clientHeight / 2) return point;
+  return center;
+}
+
+function changeZoom(next, anchor) {
+  if (!imageReady || drag) return;
+  const newZoom = Math.min(8, Math.max(1, next));
+  if (newZoom === zoom) return;
+  if (newZoom === 1) resetCamera();
+  else {
+    viewCenter = zoomCenter(viewCenter || imageCenter(), anchor || toolbarAnchor(), zoom, newZoom, frame.width, frame.height);
+    zoom = newZoom;
+  }
   layoutStage(); syncActions();
+}
+
+function zoomToRegion(a, b) {
+  const width = Math.abs(b.x - a.x), height = Math.abs(b.y - a.y);
+  if (!width || !height) return;
+  const viewport = $('viewport');
+  const newScale = fittedScale(width, height, viewport.clientWidth, viewport.clientHeight, 1);
+  zoom = Math.min(8, Math.max(1, newScale / (stageScale() / zoom)));
+  if (zoom === 1) resetCamera();
+  else viewCenter = {x: (b.x + a.x) / 2, y: (b.y + a.y) / 2};
+  layoutStage(); syncActions();
+}
+
+function wheelZoom(event) {
+  if (!imageReady || !frame || view !== 'review' || drag || !event.deltaY) return;
+  if (!$('stage').contains(event.target)) return;
+  if ((zoom === 1 && event.deltaY > 0) || (zoom === 8 && event.deltaY < 0)) {
+    // A regular wheel can continue scrolling the page at the limit. Keep pinch confined to the image.
+    if (event.ctrlKey) event.preventDefault();
+    return;
+  }
+  event.preventDefault();
+  // Wheel devices can report pixels, lines, or pages. Trackpad pinch reports Ctrl+wheel in Chromium.
+  const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? $('viewport').clientHeight : 1;
+  const delta = Math.max(-300, Math.min(300, event.deltaY * unit));
+  changeZoom(zoom * 2 ** (-delta / (event.ctrlKey ? 100 : 240)), eventPoint(event));
 }
 
 function updateExport() {
@@ -932,16 +1076,37 @@ $('prev').onclick = () => act(() => navigate(-1));
 $('next').onclick = () => act(() => navigate(1));
 $('attention').onchange = () => act(() => selectFrame(frame?.id));
 $('show-names').onchange = drawMarkers;
-$('invisible').onclick = () => act(() => edit({points: {[selected]: {x: null, y: null, visibility: 'invisible'}}}));
+$('show-skeleton').onchange = drawMarkers;
+$('invisible').onclick = () => act(() => togglePoint(selected));
+for (const surface of [$('stage'), $('point-list')]) {
+  let controlClick = false;
+  surface.addEventListener('pointerdown', event => {
+    controlClick = event.button === 0 && event.ctrlKey;
+    if (controlClick) toggleAtEvent(event);
+  });
+  surface.addEventListener('contextmenu', event => {
+    // On macOS a Control-click can also emit a native contextmenu event.
+    if (controlClick && event.ctrlKey) event.preventDefault();
+    else toggleAtEvent(event);
+  });
+}
 $('accept').onclick = () => act(accept);
 $('zoom-in').onclick = () => changeZoom(zoom * 2);
 $('zoom-out').onclick = () => changeZoom(zoom / 2);
 $('zoom-fit').onclick = () => changeZoom(1);
 $('pan').onclick = () => setPan(!panMode);
-$('stage').onpointerdown = pointerStart;
-$('stage').onpointermove = pointerMove;
-$('stage').onpointerup = e => pointerEnd(e);
-$('stage').onpointercancel = e => pointerEnd(e, true);
+$('viewport').onpointerdown = pointerStart;
+$('viewport').onpointermove = pointerMove;
+$('viewport').onpointerup = e => pointerEnd(e);
+$('viewport').onpointercancel = e => pointerEnd(e, true);
+$('viewport').onauxclick = e => { if (e.button === 1 && zoom > 1) e.preventDefault(); };
+$('viewport').addEventListener('wheel', wheelZoom, {passive: false});
+$('viewport').ondblclick = e => {
+  if (e.altKey && imageReady && frame) {
+    e.preventDefault();
+    changeZoom(zoom / 2, eventPoint(e));
+  }
+};
 new ResizeObserver(layoutStage).observe($('viewport'));
 $('dismiss-error').onclick = () => { $('error').hidden = true; };
 $('export-form').oninput = () => { $('export-result').hidden = true; updateExport(); };
@@ -949,7 +1114,8 @@ $('export-form').onsubmit = e => { e.preventDefault(); void act(exportLabels); }
 document.addEventListener('keydown', e => {
   if (view !== 'review' || busy || drag || batchDialog.open || e.repeat || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return;
   if (e.target.closest('input, textarea, select, [contenteditable=true]')) return;
-  const shortcuts = {ArrowLeft: () => navigate(-1), ArrowRight: () => navigate(1), Enter: accept, a: accept};
+  const shortcuts = {ArrowLeft: () => navigate(-1), ArrowRight: () => navigate(1), Enter: accept, a: accept,
+    Delete: () => removePoint(selected), Backspace: () => removePoint(selected)};
   if (e.key === 'Enter' && e.target.closest('button, a')) return;
   if (Object.hasOwn(shortcuts, e.key)) { e.preventDefault(); void act(shortcuts[e.key]); }
 });

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {fittedScale, formatLandmarks, parseLandmarks, pixelPoint} from '../src/keypoint_draft/static/geometry.mjs';
+import {fittedScale, formatLandmarks, parseLandmarks, pixelPoint, zoomCenter} from '../src/keypoint_draft/static/geometry.mjs';
 
 test('non-square fit and zoom preserve both axes', () => {
   for (const zoom of [1, 2, 4, 8]) {
@@ -15,6 +15,20 @@ test('non-square fit and zoom preserve both axes', () => {
 
 test('edge drags clamp to image pixel centers', () => {
   assert.deepEqual(pixelPoint(-20, 250, 160, 90), {x: 0, y: 89});
+});
+
+test('zoom holds the image pixel under the pointer on both axes, even after panning', () => {
+  const width = 1280, height = 720, center = {x: 975, y: 250};
+  for (const anchor of [{x: 1279, y: 0}, {x: 992.25, y: 376.5}]) {
+    for (const next of [2.5, 4, 8]) {
+      const after = zoomCenter(center, anchor, 2, next, width, height);
+      for (const axis of ['x', 'y']) {
+        assert.ok(Math.abs((anchor[axis] - after[axis]) * next - (anchor[axis] - center[axis]) * 2) < 1e-9);
+      }
+      assert.deepEqual(zoomCenter(after, anchor, next, 2, width, height), center);
+    }
+  }
+  assert.deepEqual(zoomCenter({x: 15, y: 703}, {x: 55, y: 655}, 4, 2, width, height), {x: 0, y: 719});
 });
 
 test('definitions preserve user order and colons', () => {

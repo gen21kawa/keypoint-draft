@@ -302,17 +302,23 @@ class Project:
                     pending.append(row["id"])
             return config, frames, pending
 
-    def _points(self, db, frame_id, config, saved):
+    @staticmethod
+    def _points(config, saved, edits):
         draft = json.loads(saved["draft"]) if saved and saved["draft"] else None
         known = draft["instances"][0]["keypoints"].copy() if draft else {}
-        known.update(self._edits(db, frame_id, config["target"]))
+        known.update(edits)
         names = point_names(config)
         points = {name: known[name] if name in known else empty_point("unannotated") for name in names}
-        return points, any(name in known for name in names)
+        removed = {}
+        for name, point in points.items():
+            if "removed_position" in point:
+                points[name] = point.copy()
+                removed[name] = points[name].pop("removed_position")
+        return points, any(name in known for name in names), removed
 
     def _update_summary(self, db, frame_id, config):
         saved = self._saved(db, frame_id, config["target"])
-        points, annotated = self._points(db, frame_id, config, saved)
+        points, annotated, _ = self._points(config, saved, self._edits(db, frame_id, config["target"]))
         attention = any(not p["valid"] or p["x"] is None for p in points.values())
         db.execute("UPDATE frame_labels SET annotated=?, attention=? WHERE frame_id=? AND target=?",
                    (annotated, attention, frame_id, config["target"]))
@@ -325,9 +331,10 @@ class Project:
         path = self.source(row)
         width, height = _read_size(path)
         saved = self._saved(db, row["id"], config["target"])
-        points, annotated = self._points(db, row["id"], config, saved)
+        points, annotated, removed = self._points(config, saved, self._edits(db, row["id"], config["target"]))
         return {"id": row["id"], "name": row["name"], "width": width, "height": height,
                 "source_frame_idx": self.video_indices.get(row["name"]),
+                "removed_points": removed,
                 "points": points, "reviewed": bool(annotated and saved and saved["reviewed_names"] == _dump(sorted(points))),
                 "annotated": annotated, "model_current": bool(saved and saved["recipe"] == model_recipe(config)),
                 "revision": row["revision"], "image_url": f"/api/image/{row['id']}?project_id={self.id}"}
@@ -403,10 +410,19 @@ class Project:
                 raise ValueError("Choose a point edit or review status.")
             names = point_names(config)
             edits = self._edits(db, frame_id, config["target"])
+            if updated:
+                saved = self._saved(db, frame_id, config["target"])
+                previous, _, removed = self._points(config, saved, edits)
             for name, point in updated.items():
                 if name not in names or not isinstance(point, dict) or not {"x", "y", "visibility"} <= point.keys():
                     raise ValueError("An edited point needs its keypoint name, coordinates, and visibility.")
                 edits[name] = {"x": point["x"], "y": point["y"], "visibility": point["visibility"], "valid": True}
+                if point["visibility"] == "invisible" and point["x"] is None and point["y"] is None:
+                    prior = previous[name]
+                    if prior["valid"] and prior["x"] is not None and prior["y"] is not None:
+                        edits[name]["removed_position"] = {key: prior[key] for key in ("x", "y", "visibility")}
+                    elif name in removed:
+                        edits[name]["removed_position"] = removed[name]
             if updated:
                 db.execute("INSERT OR REPLACE INTO corrections VALUES (?, ?, ?)", (frame_id, config["target"], _dump(edits)))
                 db.executemany("""INSERT INTO point_changes (frame_id,target,name,edit_revision) VALUES (?,?,?,?)
@@ -466,10 +482,11 @@ def open_demo(parent):
     definitions = json.loads((assets / "keypoints.json").read_text(encoding="utf-8"))
     config = {"target": "mouse", "prompt": "Locate the snout and tail on the mouse.",
               "provider": "mock", "model": "demo", "effort": None,
-              "keypoints": [{"name": name, "definition": value} for name, value in definitions.items()]}
+              "keypoints": [{"name": name, "definition": value} for name, value in definitions.items()],
+              "edges": [["nose", "tail_base"], ["tail_base", "tail_tip"]]}
     project = Project(images, demo=True, initial_config=config)
     state = project.state()
-    if state["config"] == config:
+    if model_recipe(state["config"]) == model_recipe(config):
         frames = {frame["name"]: frame for frame in state["frames"]}
         references = json.loads((assets / "reference.json").read_text(encoding="utf-8"))
         for index, record in enumerate(references):
@@ -477,5 +494,5 @@ def open_demo(parent):
             if frame and not frame["annotated"] and (images / frame["name"]).read_bytes() == (assets / "frames" / frame["name"]).read_bytes():
                 if index == 2:
                     record["instances"][0]["keypoints"]["tail_tip"] = empty_point("demo_unplaced")
-                project.submit(frame["id"], record, config)
+                project.submit(frame["id"], record, state["config"])
     return project

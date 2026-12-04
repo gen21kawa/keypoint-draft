@@ -83,9 +83,22 @@
     <div class="review-grid">
       <section class="viewer panel" aria-label="Image editor">
         <div class="viewer-head"><div class="frame-nav"><button class="icon-button" id="prev" aria-label="Previous frame" title="Previous frame (←)">←</button><label class="sr" for="frames">Current frame</label><select id="frames"></select><button class="icon-button" id="next" aria-label="Next frame" title="Next frame (→)">→</button></div><span id="frame-count" class="mono"></span></div>
-        <div id="viewport"><div id="scroll-space"><svg id="stage" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Image with editable keypoints">
+        <div id="viewport" role="region" aria-label="Annotation canvas" aria-describedby="viewport-help" tabindex="0"><div id="scroll-space"><svg id="stage" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Image with editable keypoints">
           <image id="frame-image" x="-0.5" y="-0.5" preserveAspectRatio="none"></image><g id="skeleton-edges"></g><g id="markers"></g></svg><p id="no-frame" hidden></p></div></div>
-        <div class="viewer-bar"><div class="tool-group"><button class="icon-button" id="zoom-out" aria-label="Zoom out">−</button><button id="zoom-fit" class="flat mono" title="Reset zoom to fit">Fit</button><button class="icon-button" id="zoom-in" aria-label="Zoom in">+</button><button id="pan" class="flat" aria-pressed="false" title="Drag to pan the zoomed image">Pan</button></div><label class="check"><input type="checkbox" id="show-names" checked>Show names</label><span class="mono" id="dimensions"></span></div>
+        <div class="viewer-bar">
+          <div class="tool-group">
+            <button class="icon-button" id="zoom-out" aria-label="Zoom out" title="Zoom out around the selected point or the center of the view">−</button>
+            <button id="zoom-fit" class="flat mono" title="Fit the entire image">Fit</button>
+            <button class="icon-button" id="zoom-in" aria-label="Zoom in" title="Zoom in around the selected point or the center of the view">+</button>
+            <button id="pan" class="flat" aria-pressed="false" title="Drag anywhere to pan the zoomed image">Pan</button>
+          </div>
+          <div class="overlay-controls">
+            <label class="check"><input type="checkbox" id="show-names" checked>Show names</label>
+            <label class="check" id="skeleton-toggle"><input type="checkbox" id="show-skeleton" checked>Show skeleton</label>
+          </div>
+          <span class="mono" id="dimensions"></span>
+        </div>
+        <p class="viewer-hint" id="viewport-help">Scroll over a spot to zoom. Drag the background to pan. Alt/Option-drag to zoom to a region.</p>
       </section>
       <aside class="panel landmark-panel">
         <section class="frame-model" aria-label="Model annotation">
@@ -101,9 +114,9 @@
           </div>
         </section>
         <div class="landmark-head"><h2>Keypoints</h2><span id="point-count" class="mono"></span></div>
-        <p class="field-hint">Select a landmark to place it. Drag a point to adjust it.</p>
+        <p class="field-hint">Select a landmark and click to place it. Drag to adjust. Right-click a point to remove or restore it, or press Delete to remove the selected point.</p>
         <div id="point-list" aria-label="Keypoints"></div>
-        <div class="point-tools"><button id="invisible" class="secondary">Mark invisible</button><span id="save-status" role="status"></span></div>
+        <div class="point-tools"><button id="invisible" class="secondary" type="button">Mark invisible</button><span id="save-status" role="status"></span></div>
         <label class="check attention"><input type="checkbox" id="attention">Only frames with missing or invalid points</label>
         <button class="primary" id="accept" aria-keyshortcuts="A Enter" title="Accept frame (A or Enter)">Accept &amp; next <kbd>A</kbd></button>
       </aside>

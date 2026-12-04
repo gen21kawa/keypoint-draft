@@ -6,8 +6,16 @@ export function pixelPoint(svgX, svgY, width, height) {
 }
 
 export function fittedScale(width, height, viewportWidth, viewportHeight, zoom) {
-  return Math.min(Math.max(1, viewportWidth - 26) / width,
-                  Math.max(1, viewportHeight - 26) / height) * zoom;
+  const inset = viewportWidth <= 480 ? 8 : 26;
+  return Math.min(Math.max(1, viewportWidth - inset) / width,
+                  Math.max(1, viewportHeight - inset) / height) * zoom;
+}
+
+// Keep the anchor at the same screen position as the image scale changes.
+export function zoomCenter(center, anchor, oldZoom, newZoom, width, height) {
+  const ratio = oldZoom / newZoom;
+  return pixelPoint(anchor.x + (center.x - anchor.x) * ratio,
+                    anchor.y + (center.y - anchor.y) * ratio, width, height);
 }
 
 export function parseLandmarks(input) {

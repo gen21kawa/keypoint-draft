@@ -62,6 +62,25 @@ class ModelEditTests(unittest.TestCase):
         self.project.submit(1, None, config, replace_edits_through=finished["revision"])
         self.assertEqual(self.project.frame(1)["points"], new_draft)
 
+    def test_removed_position_survives_reopen_and_is_excluded_from_exports(self):
+        prior = {"x": 10.5, "y": 4, "visibility": "occluded"}
+        self.edit({"ear": prior})
+        missing = {"x": None, "y": None, "visibility": "invisible"}
+        cleared = self.edit({"ear": missing})
+        self.assertEqual(cleared["points"]["ear"], {**missing, "valid": True})
+        self.assertEqual(self.edit({"ear": missing})["removed_points"], {"ear": prior})
+        self.project = Project(self.images)
+        self.assertEqual(self.project.frame(1)["removed_points"], {"ear": prior})
+        exported = self.project.export("sleap", "all")
+        instance = sio.load_slp(exported["path"])[0].user_instances[0]
+        self.assertTrue(np.isnan(instance.numpy(invisible_as_nan=False)[1]).all())
+        restored = self.edit({"ear": prior})
+        self.assertEqual(restored["points"]["ear"], {**prior, "valid": True})
+        self.assertEqual(restored["removed_points"], {})
+        cleared = self.edit({"ear": missing})
+        self.project.submit(1, None, self.config, replace_edits_through=cleared["revision"])
+        self.assertEqual(self.project.frame(1)["removed_points"], {})
+
     def test_invalid_or_unplaced_estimates_and_unsolicited_submissions_preserve_manual_edits(self):
         original = self.edit({"ear": visible(10, 4)})["points"]
         config = self.project.configure({**self.config, "prompt": "A fresh model run"})

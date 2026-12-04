@@ -312,6 +312,137 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(len(dispatches), 1)
         self.assertEqual(self.errors, [])
 
+    def test_zoom_at_pointer_and_selected_point_then_pan_without_editing(self):
+        from playwright.sync_api import expect
+
+        page = self.page
+        self.open_demo()
+        expect(page.locator("#run-model")).to_be_enabled()
+        original = self.frame()
+        stage = page.locator("#stage")
+        stage.scroll_into_view_if_needed()
+
+        def assert_at(pixel, client):
+            x, y = self.screen_point(*pixel)
+            self.assertAlmostEqual(x, client[0], delta=1.5)
+            self.assertAlmostEqual(y, client[1], delta=1.5)
+
+        spot = (185, 39)
+        cursor = self.screen_point(*spot)
+        width = stage.bounding_box()["width"]
+        page.mouse.move(*cursor)
+        page.mouse.wheel(0, -240)
+        page.wait_for_function("w => document.querySelector('#stage').getBoundingClientRect().width > w", arg=width)
+        assert_at(spot, cursor)
+
+        # A background drag pans in both axes; the same gesture on a marker would edit it.
+        page.mouse.down()
+        dest = (cursor[0] - 40, cursor[1] + 30)
+        page.mouse.move(*dest, steps=6)
+        page.mouse.up()
+        assert_at(spot, dest)
+        self.assertEqual(self.frame()["revision"], original["revision"])
+
+        page.locator("#zoom-fit").click()
+        page.locator("#point-list button").first.click()
+        nose = original["points"]["nose"]
+        pixel = (nose["x"], nose["y"])
+        client = self.screen_point(*pixel)
+        # Toolbar zoom keeps the selected landmark on screen even when it is off center.
+        page.locator("#zoom-in").click()
+        assert_at(pixel, client)
+        page.locator("#zoom-in").click()
+        assert_at(pixel, client)
+        page.locator("#zoom-out").click()
+        assert_at(pixel, client)
+        self.wait_for_save(lambda: page.mouse.click(*self.screen_point(60, 60)))
+        placed = self.frame()["points"]["nose"]
+        self.assertAlmostEqual(placed["x"], 60, delta=0.5)
+        self.assertAlmostEqual(placed["y"], 60, delta=0.5)
+        self.assertEqual(self.frame()["points"]["tail_base"], original["points"]["tail_base"])
+        self.assertEqual(self.errors, [])
+
+    def test_zoom_to_a_drawn_region_then_return_to_fit(self):
+        from playwright.sync_api import expect
+
+        page = self.page
+        self.open_demo()
+        expect(page.locator("#run-model")).to_be_enabled()
+        frame = self.frame()
+        stage = page.locator("#stage")
+        initial = stage.bounding_box()
+        begin, end = self.screen_point(145, 25), self.screen_point(190, 65)
+        page.keyboard.down("Alt")
+        try:
+            page.mouse.move(*begin)
+            page.mouse.down()
+            page.mouse.move(*end, steps=5)
+            page.mouse.up()
+            enlarged = stage.bounding_box()
+            self.assertGreater(enlarged["width"], initial["width"] * 2)
+            viewport = page.locator("#viewport").bounding_box()
+            center = self.screen_point(167.5, 45)
+            for i, (axis, size) in enumerate([("x", "width"), ("y", "height")]):
+                self.assertAlmostEqual(center[i], viewport[axis] + viewport[size] / 2, delta=3)
+            page.mouse.dblclick(*center)
+            self.assertLess(stage.bounding_box()["width"], enlarged["width"])
+        finally:
+            page.keyboard.up("Alt")
+        page.locator("#zoom-fit").click()
+        self.assertAlmostEqual(stage.bounding_box()["width"], initial["width"], delta=1)
+        self.assertEqual(self.frame()["revision"], frame["revision"])
+        self.assertEqual(self.errors, [])
+
+    def test_right_click_keyboard_and_restore_one_landmark(self):
+        from playwright.sync_api import expect
+
+        page = self.page
+        self.open_demo()
+        points = self.frame()["points"]
+        name = "tail_base"
+        prior = points[name]
+        marker = page.locator('#markers [data-name="tail_base"]')
+        row = page.locator('#point-list button[data-name="tail_base"]')
+        action = page.locator("#invisible")
+        position = self.screen_point(prior["x"], prior["y"])
+        self.wait_for_save(lambda: page.mouse.click(*position, button="right"))
+        expect(marker).to_have_count(0)
+        expect(row).to_have_attribute("aria-pressed", "true")
+        expect(action).to_have_text("Restore point")
+        self.assertEqual(self.frame()["points"], {**points, name: {"visibility": "invisible", "valid": True,
+                                                                   "x": None, "y": None}})
+        self.wait_for_save(lambda: page.mouse.click(*position, button="right"))
+        expect(marker).to_be_visible()
+        self.assertEqual(self.frame()["points"][name]["x"], prior["x"])
+        page.keyboard.down("Control")
+        try:
+            self.wait_for_save(lambda: page.mouse.click(*position))
+        finally:
+            page.keyboard.up("Control")
+        expect(marker).to_have_count(0)
+        page.reload()
+        row.click()
+        expect(action).to_have_text("Restore point")
+        page.get_by_label("Show skeleton").uncheck()
+        nose = points["nose"]
+        page.mouse.click(*self.screen_point(nose["x"], nose["y"]))
+        expect(action).to_have_text("Remove point")
+        self.wait_for_save(lambda: page.keyboard.press("Delete"))
+        expect(page.locator('#markers [data-name="nose"]')).to_have_count(0)
+        self.assertIsNone(self.frame()["points"][name]["x"])
+        row.click()
+        self.wait_for_save(action.click)
+        expect(marker).to_be_visible()
+        for key in ("Delete", "Backspace"):
+            self.wait_for_save(lambda: page.keyboard.press(key))
+            expect(marker).to_have_count(0)
+            self.wait_for_save(lambda: row.click(button="right"))
+            expect(marker).to_be_visible()
+        restored = self.frame()["points"][name]
+        self.assertEqual([restored[k] for k in ("x", "y", "visibility")],
+                         [prior[k] for k in ("x", "y", "visibility")])
+        self.assertEqual(self.errors, [])
+
     def test_review_reopen_and_export(self):
         import numpy as np
         import pandas as pd
