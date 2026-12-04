@@ -6,6 +6,7 @@ import os
 import re
 import ssl
 from datetime import datetime, timezone
+from decimal import Decimal
 from http.client import HTTPException
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
@@ -13,6 +14,7 @@ from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_ope
 
 import certifi
 
+from .billing import response_receipt
 from .catalog_gemini_router import GEMINI_EFFORTS, GEMINI_RELEASE_DATES
 from .catalog_openai_anthropic import openai_efforts
 
@@ -207,7 +209,8 @@ def _result(provider, raw):
                   "response_id": raw.get("responseId") if provider == "gemini" else raw.get("id")}
 
 
-def infer(*, provider, model, reasoning_effort, prompt, image_bytes, schema, api_key=None):
+def infer(*, provider, model, reasoning_effort, prompt, image_bytes, schema, api_key=None,
+          on_send=None, on_response=None):
     validate_model(provider, model, reasoning_effort)
     key = api_key or os.getenv(KEY_ENV[provider])
     if not key or not key.strip():
@@ -216,16 +219,22 @@ def infer(*, provider, model, reasoning_effort, prompt, image_bytes, schema, api
     if not key.isascii() or any(ch.isspace() or not ch.isprintable() for ch in key):
         raise ValueError("The API key contains whitespace or non-ASCII characters.")
     request = _request(provider, model, reasoning_effort, prompt, image_bytes, schema, key)
+    if on_send is not None:
+        on_send()
     try:
         status, body = _send(request)
     except (OSError, URLError, HTTPException):
+        if on_response is not None:
+            on_response({"kind": "unknown", "usd": None})
         raise ProviderError(f"Could not reach {NAMES[provider]}. Check the connection and retry.") from None
     try:
-        raw = json.loads(body)
+        raw = json.loads(body, parse_float=Decimal)
         # Scrub decoded strings too, including credentials escaped by an API error.
         raw = _redact(raw, key)
     except (ValueError, TypeError):
         raw = {}
+    if on_response is not None:
+        on_response(response_receipt(provider, model, raw, status))
     if status >= 300 or isinstance(raw, dict) and raw.get("error"):
         if status in (401, 403):
             raise ProviderError(f"{NAMES[provider]} rejected the key or model access (HTTP {status}).")

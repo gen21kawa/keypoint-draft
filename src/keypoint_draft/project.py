@@ -5,6 +5,7 @@ import json
 import shutil
 import sqlite3
 from contextlib import closing, contextmanager
+from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
 
@@ -122,7 +123,17 @@ class Project:
                 id INTEGER PRIMARY KEY, name TEXT NOT NULL, stamp TEXT NOT NULL, active INTEGER DEFAULT 1,
                 draft TEXT, recipe TEXT, digest TEXT, reviewed INTEGER DEFAULT 0,
                 attention INTEGER DEFAULT 0, revision INTEGER DEFAULT 0, UNIQUE(name, stamp))""")
-            db.execute("INSERT OR IGNORE INTO settings VALUES (1, ?)", (_dump(initial_config or default_config()),))
+            new_project = db.execute("INSERT OR IGNORE INTO settings VALUES (1, ?)",
+                                     (_dump(initial_config or default_config()),)).rowcount == 1
+            db.execute("""CREATE TABLE IF NOT EXISTS model_runs (
+                sequence INTEGER PRIMARY KEY, run_id TEXT NOT NULL UNIQUE, frame_id INTEGER NOT NULL,
+                provider TEXT NOT NULL, model TEXT NOT NULL, kind TEXT, usd TEXT)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS cost_totals (
+                singleton INTEGER PRIMARY KEY, total_usd TEXT NOT NULL DEFAULT '0',
+                estimated_runs INTEGER NOT NULL DEFAULT 0, unknown_runs INTEGER NOT NULL DEFAULT 0,
+                legacy_untracked INTEGER NOT NULL)""")
+            db.execute("INSERT OR IGNORE INTO cost_totals (singleton, legacy_untracked) VALUES (1, ?)",
+                       (not new_project,))
             db.execute("""CREATE TABLE IF NOT EXISTS corrections (frame_id INTEGER, target TEXT, edits TEXT NOT NULL,
                           PRIMARY KEY(frame_id, target))""")
             db.execute("""CREATE TABLE IF NOT EXISTS point_changes (
@@ -199,9 +210,53 @@ class Project:
                                "reviewed": annotated and row["reviewed_names"] == names,
                                "needs_attention": annotated and bool(row["attention"])})
             return {"id": self.id, "image_dir": str(self.root), "project_dir": str(self.directory),
-                    "demo": self.demo, "video_source": self.video_source,
+                    "demo": self.demo, "video_source": self.video_source, "costs": self._costs(db),
                     "config": config, "config_id": signature(config), "frames": frames,
                     "counts": {"all": sum(f["annotated"] for f in frames), "reviewed": sum(f["reviewed"] for f in frames)}}
+
+    @staticmethod
+    def _costs(db):
+        totals = dict(db.execute("""SELECT total_usd, estimated_runs, unknown_runs, legacy_untracked
+                                    FROM cost_totals WHERE singleton=1""").fetchone())
+        totals["legacy_untracked"] = bool(totals["legacy_untracked"])
+        last = db.execute("""SELECT kind, usd, frame_id, provider, model
+                             FROM model_runs ORDER BY sequence DESC LIMIT 1""").fetchone()
+        totals["last_run"] = dict(last) if last else None
+        if last and last["kind"] is None:
+            totals["last_run"].update(kind="unknown", pending=True)
+        return totals
+
+    def begin_cost(self, run_id, frame_id, provider, model):
+        """Reserve a potentially billable request before sending it to the provider."""
+        self.record_cost(run_id, frame_id, provider, model, None)
+
+    def record_cost(self, run_id, frame_id, provider, model, receipt):
+        """Record a run once, including costs for requests that never produced labels."""
+        # NULL kind is an open request. A finalized unknown cost is stored as 'unknown'.
+        kind, usd = (receipt["kind"], receipt["usd"]) if receipt is not None else (None, None)
+        if kind not in (None, "reported", "estimated", "unknown", "demo", "cached", "rejected"):
+            raise ValueError("Unknown annotation cost type.")
+        if (kind in (None, "unknown")) != (usd is None):
+            raise ValueError("The annotation cost does not match its type.")
+        amount = Decimal(usd) if usd is not None else Decimal(0)
+        if not amount.is_finite() or amount < 0 or (kind in ("demo", "cached", "rejected") and amount != 0):
+            raise ValueError("Invalid annotation cost.")
+        with self.transaction(write=True) as db:
+            previous = db.execute("SELECT kind FROM model_runs WHERE run_id=?", (run_id,)).fetchone()
+            if previous is None:
+                db.execute("""INSERT INTO model_runs (run_id, frame_id, provider, model, kind, usd)
+                              VALUES (?, ?, ?, ?, ?, ?)""", (run_id, frame_id, provider, model, kind, usd))
+            elif previous["kind"] is None and kind is not None:
+                db.execute("UPDATE model_runs SET kind=?, usd=? WHERE run_id=?", (kind, usd, run_id))
+            else:
+                return
+            # Keep the rollup in the same transaction, so polling the editor does
+            # not scan every past request. Money stays decimal at rest and in sums.
+            total = Decimal(db.execute("SELECT total_usd FROM cost_totals WHERE singleton=1").fetchone()[0])
+            unknown_delta = int(kind in (None, "unknown")) - int(previous is not None)
+            db.execute("""UPDATE cost_totals SET total_usd=?, estimated_runs=estimated_runs+?,
+                          unknown_runs=unknown_runs+? WHERE singleton=1""",
+                       (format(total + amount, "f"), kind == "estimated", unknown_delta))
 
     @staticmethod
     def row(db, frame_id):

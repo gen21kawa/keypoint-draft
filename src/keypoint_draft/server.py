@@ -7,6 +7,7 @@ from io import BytesIO
 from pathlib import Path
 from threading import Lock, RLock, Thread
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 from flask import Flask, jsonify, request, send_file
 from PIL import Image
@@ -271,6 +272,14 @@ def create_app(*, demo_dir=None):
             return jsonify(selected(data.get("project_id")).edit(frame_id, data))
 
     def worker(active, config, frame_id, start_revision, key):
+        run_id = uuid4().hex
+
+        def begin_cost():
+            active.begin_cost(run_id, frame_id, config["provider"], config["model"])
+
+        def record_cost(receipt):
+            active.record_cost(run_id, frame_id, config["provider"], config["model"], receipt)
+
         try:
             recipe = signature(config)
             with active.transaction() as db:
@@ -280,13 +289,16 @@ def create_app(*, demo_dir=None):
                 path = active.source(row)
                 cached = active.model_current(db, row, config)
             record = None
-            if not cached:
+            if cached:
+                record_cost({"kind": "cached", "usd": "0"})
+            else:
                 engine = Annotator(provider=config["provider"], model=config["model"], reasoning_effort=config["effort"],
                                    api_key=key, cache_dir=active.directory / "cache")
                 definitions = {p["name"]: p["definition"] for p in config["keypoints"]}
                 labels = engine.annotate([path], animal=config["target"], keypoints=definitions,
                                          instructions=config["prompt"], image_root=active.root,
-                                         estimate_occluded=config.get("estimate_occluded", False))
+                                         estimate_occluded=config.get("estimate_occluded", False),
+                                         on_send=begin_cost, on_cost=record_cost)
                 record = labels.records[0]
             active.submit(frame_id, record, config, replace_edits_through=start_revision)
             with lock:

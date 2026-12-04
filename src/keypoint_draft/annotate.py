@@ -128,7 +128,7 @@ class Annotator:
         self.cache = Path(cache_dir)
 
     def annotate(self, images, animal, keypoints, *, image_root=None, target=None, instructions="",
-                 instance_id="animal_1", crop=None, estimate_occluded=False):
+                 instance_id="animal_1", crop=None, estimate_occluded=False, on_send=None, on_cost=None):
         definitions = names_and_definitions(keypoints)
         if any(not isinstance(v, str) or not v.strip() for v in (animal, instance_id)):
             raise ValueError("The subject and instance ID must be non-empty strings.")
@@ -155,13 +155,18 @@ class Annotator:
             with FileLock(str(self.cache / (key + ".lock"))):
                 if cache_file.is_file():
                     records.append(read_json(cache_file))
+                    if on_cost:
+                        on_cost({"kind": "cached", "usd": "0"})
                     continue
                 if self.provider == "mock":
                     text, metadata = demo_prediction(image_id, instance_id, definitions, transform)
+                    if on_cost:
+                        on_cost({"kind": "demo", "usd": "0"})
                 else:
                     text, metadata = providers.infer(
                         provider=self.provider, model=self.model, reasoning_effort=self.effort,
                         api_key=self.api_key, prompt=prompt, image_bytes=image_bytes, schema=schema,
+                        on_send=on_send, on_response=on_cost,
                     )
                 points, status, _ = parse_points(text, definitions, image_id, instance_id, transform,
                                                  estimate_occluded=estimate_occluded)
