@@ -312,6 +312,68 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(len(dispatches), 1)
         self.assertEqual(self.errors, [])
 
+    def test_confidence_colors_match_saved_predictions_and_clear_after_editing(self):
+        from playwright.sync_api import expect
+
+        page = self.page
+        self.open_demo()
+        legend = page.locator("#confidence-legend")
+        run = page.locator("#run-model")
+        expect(run).to_be_enabled()
+        expect(legend).to_be_hidden()
+        initial_colors = page.locator("#point-list .swatch").evaluate_all(
+            "nodes => nodes.map(n => getComputedStyle(n).backgroundColor)")
+        requests = []
+        page.on("request", lambda r: requests.append(r.url) if r.url.endswith("/api/run") else None)
+        page.get_by_role("button", name="Setup", exact=True).click()
+        checkbox = page.get_by_role("checkbox", name="Report confidence", exact=True)
+        expect(checkbox).not_to_be_checked()
+        checkbox.check()
+        page.get_by_role("button", name="Start annotation").click()
+        expect(legend).to_be_visible()
+
+        def score(name):
+            return page.locator(f'#point-list [data-name="{name}"] .confidence-value')
+
+        def colors(name):
+            row = page.locator(f'#point-list [data-name="{name}"] .swatch')
+            marker = page.locator(f'#markers [data-name="{name}"] .marker-dot')
+            return row.evaluate("e => getComputedStyle(e).backgroundColor"), marker.evaluate("e => getComputedStyle(e).fill")
+
+        expect(score("nose")).to_have_text("No score")
+        self.assertEqual(requests, [])
+        run.click()
+        expect(page.locator("#model-hint")).to_contain_text("Reuses the saved prediction")
+        predicted = self.frame()["points"]
+        by_score = {}
+        for name, point in predicted.items():
+            self.assertAlmostEqual(float(score(name).inner_text()), point["confidence"], delta=0.005)
+            swatch, marker = colors(name)
+            self.assertEqual(swatch, marker)
+            by_score[point["confidence"]] = marker
+        self.assertGreater(len(set(by_score.values())), 1)
+        page.locator('#point-list [data-name="nose"]').click()
+        self.wait_for_save(lambda: page.mouse.click(*self.screen_point(115, 42)))
+        expect(score("nose")).to_have_text("No score")
+        manual_swatch, manual_marker = colors("nose")
+        self.assertEqual(manual_swatch, manual_marker)
+        self.assertNotIn(manual_marker, by_score.values())
+        page.reload()
+        expect(legend).to_be_visible()
+        expect(score("nose")).to_have_text("No score")
+        self.assertEqual(colors("tail_base")[1], by_score[predicted["tail_base"]["confidence"]])
+        page.get_by_role("button", name="Setup", exact=True).click()
+        expect(checkbox).to_be_checked()
+        checkbox.uncheck()
+        page.get_by_role("button", name="Start annotation").click()
+        expect(page.locator("#review")).to_be_visible()
+        expect(legend).to_be_hidden()
+        expect(page.locator("#point-list .confidence-value")).to_have_count(0)
+        self.assertEqual(page.locator("#point-list .swatch").evaluate_all(
+            "nodes => nodes.map(n => getComputedStyle(n).backgroundColor)"), initial_colors)
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(self.errors, [])
+
     def test_zoom_at_pointer_and_selected_point_then_pan_without_editing(self):
         from playwright.sync_api import expect
 

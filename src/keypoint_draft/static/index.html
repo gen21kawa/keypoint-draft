@@ -55,6 +55,8 @@
           <input id="prompt-file" type="file" accept=".txt,.json" hidden>
           <label class="check" for="estimate-occluded"><input type="checkbox" id="estimate-occluded" aria-describedby="occlusion-help">Estimate occluded keypoints</label>
           <span class="field-hint" id="occlusion-help">Allow the model to estimate a hidden landmark when its position can be inferred. Off by default.</span>
+          <label class="check" for="report-confidence"><input type="checkbox" id="report-confidence" aria-describedby="confidence-help">Report confidence</label>
+          <span class="field-hint" id="confidence-help">Ask the model to rate each predicted position from 0 to 1. The editor colors keypoints by the model’s own estimate.</span>
           <label for="keypoints">Keypoints</label><span class="field-hint" id="kp-help">One per line. Add an optional definition after a colon.</span>
           <textarea id="keypoints" rows="5" required spellcheck="false" aria-describedby="kp-help" placeholder="nose: Tip of the snout&#10;left_ear&#10;right_ear"></textarea>
           <div class="skeleton-import">
@@ -115,6 +117,11 @@
         </section>
         <div class="landmark-head"><h2>Keypoints</h2><span id="point-count" class="mono"></span></div>
         <p class="field-hint">Select a landmark and click to place it. Drag to adjust. Right-click a point to remove or restore it, or press Delete to remove the selected point.</p>
+        <div id="confidence-legend" hidden>
+          <strong id="confidence-title">Model confidence</strong>
+          <div class="confidence-range"><span>0 · Low</span><i id="confidence-gradient" aria-hidden="true"></i><span>1 · High</span></div>
+          <span class="unscored-key"><i class="swatch" aria-hidden="true"></i>No score · Manual or unavailable</span>
+        </div>
         <div id="point-list" aria-label="Keypoints"></div>
         <div class="point-tools"><button id="invisible" class="secondary" type="button">Mark invisible</button><span id="save-status" role="status"></span></div>
         <label class="check attention"><input type="checkbox" id="attention">Only frames with missing or invalid points</label>

@@ -7,14 +7,14 @@ Draft landmarks on images or selected video frames with a vision-language model,
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/) once, then run this command on macOS, Windows, or Linux:
 
 ```sh
-uvx --python 3.12 --from https://github.com/gen21kawa/keypoint-draft/archive/refs/tags/v0.7.0.zip keypoint-draft
+uvx --python 3.12 --from https://github.com/gen21kawa/keypoint-draft/archive/refs/tags/v0.8.0.zip keypoint-draft
 ```
 
 Your default browser opens the editor. The first launch downloads Python and the required libraries. Choose **Try demo** to review four mouse drawings and export labels without an API key. Keep the terminal open while working. Press Ctrl+C there to exit.
 
 From a source checkout, use `uv run --python 3.12 keypoint-draft`. Add `--no-browser` to print the local URL or `--port 8080` to choose a port.
 
-![Reviewing nose and tail landmarks on a bundled mouse drawing](docs/review.png)
+![The offline demo with nose and tail landmarks colored by simulated confidence, and each score listed beside the image](docs/review.png)
 
 ## Choose frames from a video
 
@@ -36,6 +36,7 @@ Choose **Extract frames**, then configure the keypoints and choose **Start annot
 3. Choose a provider. Setup loads its catalog of compatible vision models, newest first using the published creation or release date. Undated entries appear last. OpenAI, Gemini, and Claude need an API key to list models for your account. OpenRouter also offers a public list. To refresh with your account, paste a key in the masked field and click **Refresh models**, or set the environment variable before launching. Bundled choices are available offline. You can always select **Custom model…** and type an exact ID. Catalog lookups request model metadata only.
    Select a reasoning effort or keep the provider default. Changing or refreshing the list preserves your selected model.
    **Estimate occluded keypoints** is off by default. Turn it on to let the model estimate an in-frame landmark from visible anatomy. The editor labels such points **Estimated**. Out-of-view landmarks and hidden landmarks the model cannot locate stay empty.
+   Turn on **Report confidence** to ask the model how certain it is about each landmark’s position, from 0 to 1. The setting applies the next time you choose **Run model** or confirm **Run all…**. The editor colors scored points from dark purple (low) through teal to yellow (high) and shows the numeric score beside each name. Gray means there is no score for the displayed position. Moving a point by hand clears its model score. These are the model’s own estimates, so use them as a guide when reviewing an image.
 4. Choose **Start annotation** to open the editor locally. Place landmarks by hand or click **Run model** on the displayed frame. Run model updates points you already placed when it has a valid position for them. A missing prediction leaves your placement intact. Edits you make during a run take precedence. Repeating a single-frame run with matching settings reapplies the saved prediction without another API call. Use **Change model** to return to Setup, then **Start annotation** to resume the same frame.
    Choose **Run all…** to process every image in the folder or every extracted frame of a video, including frames outside the current review filter. The preview shows the model, the number of matching saved predictions, and the maximum number of API requests. Confirm to start. Run all keeps manual corrections and saves each new prediction for review. You can stop after the current frame. If a run stops or encounters an error, choose **Run all…** again to pick up the remaining frames.
 5. In **Annotation**, select a landmark and click the image to place it, or drag its marker to adjust it. Use **Show skeleton** to toggle the connecting lines. The left and right arrow keys move between frames, and **A** accepts the frame and advances. The missing-point filter helps you find frames that need attention.
@@ -67,7 +68,7 @@ The wheel, pan, region zoom, and right-click visibility gestures follow the [SLE
 
 ## Reuse an annotation setup
 
-Download the example beside **Setup → Annotation prompt**. Edit the target, instructions, ordered keypoint names and definitions, and `estimate_occluded`. Keep `"keypoint_draft_template": 1` so Keypoint Draft recognizes the file as a complete template. Choose **Load prompt file…** to fill the four editable settings, then choose **Start annotation** to use them. [Example template](src/keypoint_draft/static/prompt-template.json)
+Download the example beside **Setup → Annotation prompt**. Edit the target, instructions, ordered keypoint names and definitions, and `estimate_occluded`. Set `report_confidence` to `true` to request scores. Templates that omit this field keep the checkbox’s current setting. Keep `"keypoint_draft_template": 1` so Keypoint Draft recognizes the file as a complete template. Choose **Load prompt file…**, then **Start annotation** to use the settings. [Example template](src/keypoint_draft/static/prompt-template.json)
 
 Use the prompt for camera orientation, subject identification, and anatomical cues. List each landmark in `keypoints` so the model has a named entry to return. The editor supplies the frame ID, image dimensions, coordinate system, visibility rules, and response format on every run.
 

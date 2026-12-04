@@ -12,6 +12,9 @@ function readTemplate(data) {
   if (typeof data.estimate_occluded !== 'boolean') {
     throw new Error('Set "estimate_occluded" to true or false in the template.');
   }
+  if ('report_confidence' in data && typeof data.report_confidence !== 'boolean') {
+    throw new Error('Set "report_confidence" to true or false in the template.');
+  }
   if (!Array.isArray(data.keypoints) || !data.keypoints.length) {
     throw new Error('The template needs an ordered list of keypoints.');
   }
@@ -24,7 +27,9 @@ function readTemplate(data) {
                                  `definition of keypoint ${index + 1}`, true);
     return {name, definition};
   });
-  return {target, prompt, keypoints, estimate_occluded: data.estimate_occluded};
+  const settings = {target, prompt, keypoints, estimate_occluded: data.estimate_occluded};
+  if ('report_confidence' in data) settings.report_confidence = data.report_confidence;
+  return settings;
 }
 
 // Ordinary files supply only prompt text. Marked templates opt in to replacing the landmark setup.

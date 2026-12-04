@@ -6,6 +6,9 @@ import {readPromptFile} from './prompt.mjs';
 const $ = id => document.getElementById(id);
 const ns = 'http://www.w3.org/2000/svg';
 const palette = ['#52bb94', '#ee976a', '#80a2e2', '#e5c867', '#b99cde', '#70c3d1', '#ed9cbb'];
+const confidenceStops = [[68, 1, 84], [59, 82, 139], [33, 145, 140], [94, 201, 98], [253, 231, 37]];
+$('confidence-gradient').style.background = 'linear-gradient(to right, ' +
+  confidenceStops.map(channels => `rgb(${channels.join(', ')})`).join(', ') + ')';
 const views = ['setup', 'review', 'export'];
 let state = {project: null, job: {}};
 let providers = [];
@@ -224,6 +227,7 @@ function fillSettings() {
   $('target').value = config.target || '';
   $('prompt').value = config.prompt || '';
   $('estimate-occluded').checked = config.estimate_occluded === true;
+  $('report-confidence').checked = config.report_confidence === true;
   $('keypoints').value = formatLandmarks(config.keypoints);
   formEdges = config.edges || [];
   $('provider').replaceChildren(...providers.map(p => new Option(p.name, p.id)));
@@ -348,7 +352,7 @@ async function saveSettings() {
   const edges = formEdges.filter(([a, b]) => names.has(a) && names.has(b));
   const config = {target: $('target').value.trim(), prompt: $('prompt').value.trim(), keypoints, edges,
     provider: $('provider').value, model: selectedModelId(), effort: $('effort').value || null,
-    estimate_occluded: $('estimate-occluded').checked};
+    estimate_occluded: $('estimate-occluded').checked, report_confidence: $('report-confidence').checked};
   const body = {project_id: project().id, config_id: formConfigId, config};
   if ($('api-key').value.trim()) body.api_key = $('api-key').value.trim();
   await applyState(await request('/api/settings', body));
@@ -607,6 +611,8 @@ function renderFrame() {
   $('dimensions').textContent = frame ? `${frame.width} × ${frame.height} px` : '';
   $('save-status').textContent = frame?.reviewed ? 'Reviewed' : '';
   const config = project().config;
+  $('confidence-legend').hidden = !config.report_confidence;
+  $('confidence-title').textContent = config.provider === 'mock' ? 'Simulated confidence' : 'Model confidence';
   const providerName = providers.find(p => p.id === config.provider)?.name || 'Offline demo';
   $('active-model').textContent = [providerName, config.model, config.effort].filter(Boolean).join(' · ');
   const source = frame?.model_current ? 'Reuses the saved prediction for this frame.' :
@@ -659,6 +665,26 @@ function hasXY(point) {
   return point?.valid && Number.isFinite(point.x) && Number.isFinite(point.y);
 }
 
+function currentPoint(name) {
+  return drag?.name === name && drag.point ? drag.point : frame.points[name];
+}
+
+function modelConfidence(point) {
+  const score = point?.confidence;
+  return point?.valid && Number.isFinite(score) && score >= 0 && score <= 1 ? score : null;
+}
+
+function pointColor(point, index) {
+  if (!project().config.report_confidence) return palette[index % palette.length];
+  const score = modelConfidence(point);
+  if (score === null) return 'var(--unscored)';
+  const step = score * (confidenceStops.length - 1);
+  const lower = Math.min(Math.floor(step), confidenceStops.length - 2);
+  const a = confidenceStops[lower], b = confidenceStops[lower + 1];
+  const rgb = a.map((value, channel) => Math.round(value + (b[channel] - value) * (step - lower)));
+  return `rgb(${rgb.join(', ')})`;
+}
+
 function orderedNames() {
   const points = frame?.points || {};
   return (project()?.config.keypoints || []).map(k => k.name).filter(name => Object.hasOwn(points, name));
@@ -668,7 +694,7 @@ function renderList() {
   const names = imageReady ? orderedNames() : [];
   $('point-count').textContent = `${names.filter(n => hasXY(frame.points[n])).length} / ${names.length} placed`;
   $('point-list').replaceChildren(...names.map((name, i) => {
-    const point = frame.points[name];
+    const point = currentPoint(name);
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'point-row' + (name === selected ? ' active' : '');
@@ -682,13 +708,23 @@ function renderList() {
     });
     const dot = document.createElement('i');
     dot.className = 'swatch';
-    dot.style.background = palette[i % palette.length];
+    dot.style.background = pointColor(point, i);
     const title = document.createElement('span');
     title.textContent = name;
     const status = document.createElement('small');
     status.className = 'point-state';
     status.textContent = !frame.annotated ? 'Pending' : !point.valid ? 'Invalid' : hasXY(point) ? (point.visibility === 'occluded' ? 'Estimated' : 'Placed') :
       point.visibility === 'unknown' ? 'Missing' : point.visibility;
+    if (project().config.report_confidence) {
+      const score = modelConfidence(point);
+      const detail = score === null ? 'No score' : `Confidence ${score}`;
+      button.setAttribute('aria-label', `${name}, ${status.textContent}, ${detail}`);
+      const value = document.createElement('span');
+      value.className = 'confidence-value';
+      value.textContent = score === null ? 'No score' : String(score);
+      value.title = detail;
+      status.append(value);
+    }
     button.append(dot, title, status);
     return button;
   }));
@@ -736,7 +772,6 @@ function drawMarkers() {
   if (!frame) return;
   const scale = $('stage').getBoundingClientRect().width / frame.width;
   if (!scale) return;
-  const currentPoint = name => drag?.name === name && drag.point ? drag.point : frame.points[name];
   const edges = $('show-skeleton').checked ? (project().config.edges || []) : [];
   for (const [source, target] of edges) {
     const a = currentPoint(source), b = currentPoint(target);
@@ -746,9 +781,15 @@ function drawMarkers() {
     const point = currentPoint(name);
     if (!hasXY(point)) return;
     const g = svgEl('g', {'data-name': name, transform: `translate(${point.x} ${point.y}) scale(${1 / scale})`});
+    if (project().config.report_confidence) {
+      const score = modelConfidence(point);
+      const tooltip = svgEl('title', {});
+      tooltip.textContent = name + ' · ' + (score === null ? 'No score' : `Confidence ${score}`);
+      g.append(tooltip);
+    }
     g.append(svgEl('circle', {r: 12, fill: 'transparent'}));
     if (name === selected) g.append(svgEl('circle', {r: 7.5, fill: 'none', stroke: 'white', 'stroke-width': 1.5}));
-    g.append(svgEl('circle', {r: 4.5, fill: palette[i % palette.length], stroke: '#172c25', 'stroke-width': 1.6}));
+    g.append(svgEl('circle', {class: 'marker-dot', r: 4.5, fill: pointColor(point, i), stroke: '#172c25', 'stroke-width': 1.6}));
     if ($('show-names').checked) {
       const left = (frame.width - point.x) * scale < name.length * 7 + 13 && point.x * scale > name.length * 7;
       const label = svgEl('text', {x: left ? -8 : 8, y: point.y * scale < 16 ? 15 : -7,
@@ -832,8 +873,10 @@ function pointerMove(event) {
     box.setAttribute('height', Math.abs(origin.y - p.y));
     return;
   }
+  const firstMove = !drag.point;
   drag.point = {...pixelPoint(p.x + drag.offset.x, p.y + drag.offset.y, frame.width, frame.height),
     valid: true, visibility: frame.points[drag.name].visibility};
+  if (firstMove && project().config.report_confidence) renderList();
   drawMarkers();
 }
 
@@ -845,7 +888,7 @@ function pointerEnd(event, cancel = false) {
   $('stage').classList.remove('dragging');
   if ($('viewport').hasPointerCapture(event.pointerId)) $('viewport').releasePointerCapture(event.pointerId);
   finished.box?.remove();
-  if (cancel) { drawMarkers(); return; }
+  if (cancel) { renderList(); drawMarkers(); return; }
   const dx = Math.abs(event.clientX - finished.startX), dy = Math.abs(event.clientY - finished.startY);
   if (finished.mode === 'region') {
     if (dx >= 4 && dy >= 4) zoomToRegion(finished.origin, eventPoint(event));
@@ -856,7 +899,7 @@ function pointerEnd(event, cancel = false) {
     if (selected) void act(() => edit({points: {[selected]: {...eventPoint(event), visibility: 'visible'}}}));
     return;
   }
-  if (Math.hypot(dx, dy) < 1) { drawMarkers(); return; }
+  if (Math.hypot(dx, dy) < 1) { renderList(); drawMarkers(); return; }
   const {x, y, visibility} = finished.point;
   void act(() => edit({points: {[finished.name]: {x, y, visibility}}}));
 }
@@ -868,7 +911,7 @@ async function edit(change) {
     frame = await request('/api/frame/' + id,
       {project_id: project().id, revision: frame.revision, ...change});
   } catch (error) {
-    drawMarkers();
+    renderList(); drawMarkers();
     $('save-status').textContent = 'Save failed';
     throw error;
   }
@@ -1029,6 +1072,7 @@ $('prompt-file').onchange = event => {
       $('keypoints').value = formatLandmarks(settings.keypoints);
       $('target').value = settings.target;
       $('estimate-occluded').checked = settings.estimate_occluded;
+      if (Object.hasOwn(settings, 'report_confidence')) $('report-confidence').checked = settings.report_confidence;
     }
     $('prompt').value = settings.prompt;
     dirty = true;

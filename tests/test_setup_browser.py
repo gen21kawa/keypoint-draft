@@ -108,7 +108,8 @@ class SetupBrowserTests(unittest.TestCase):
         template = {
             "keypoint_draft_template": 1, "target": "mouse", "prompt": "Trace the back of the mouse.",
             "keypoints": [{"name": "rump", "definition": "Base of the tail."}, {"name": "snout", "definition": "Nose tip."}],
-            "estimate_occluded": False, "model": "another-model", "provider": "gemini", "api_key": "file-key",
+            "estimate_occluded": False, "report_confidence": True,
+            "model": "another-model", "provider": "gemini", "api_key": "file-key",
         }
         file = folder / "template.json"
         file.write_text(json.dumps(template), encoding="utf-8")
@@ -118,12 +119,13 @@ class SetupBrowserTests(unittest.TestCase):
         expect(page.locator("#prompt")).to_have_value(template["prompt"])
         expect(page.locator("#keypoints")).to_have_value(points)
         expect(page.locator("#estimate-occluded")).not_to_be_checked()
+        expect(page.locator("#report-confidence")).to_be_checked()
         expect(page.locator("#api-key")).to_have_value("my-session-key")
         self.assertEqual(self.app.project()["config"], project["config"])
 
         # A duplicate landmark near the end must leave every field in the draft intact.
         invalid = {**template, "target": "another target", "prompt": "other instructions",
-                   "keypoints": template["keypoints"] * 2, "estimate_occluded": True}
+                   "keypoints": template["keypoints"] * 2, "estimate_occluded": True, "report_confidence": False}
         file.write_text(json.dumps(invalid), encoding="utf-8")
         self.choose_prompt_file(file)
         expect(page.get_by_role("alert")).to_be_visible()
@@ -131,7 +133,8 @@ class SetupBrowserTests(unittest.TestCase):
         self.start_annotation()
         saved = self.app.project()["config"]
         self.assertEqual(saved, {**project["config"], "target": template["target"], "prompt": template["prompt"],
-                                 "keypoints": template["keypoints"], "edges": [["snout", "rump"]]})
+                                 "keypoints": template["keypoints"], "edges": [["snout", "rump"]],
+                                 "report_confidence": True})
         expect(page.locator("#point-list button")).to_have_count(2)
         self.app.stop_app(self.app.server)
         self.app.start_app()

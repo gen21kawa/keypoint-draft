@@ -36,11 +36,19 @@ test('a marked template imports exactly the annotation fields in landmark order'
 test('invalid templates fail as a whole, including unknown versions and invalid landmarks', async () => {
   for (const fields of [
     {keypoint_draft_template: '1'}, {keypoint_draft_template: 2}, {target: ' '}, {prompt: ''},
-    {estimate_occluded: undefined}, {estimate_occluded: 'false'}, {keypoints: []}, {keypoints: 'nose'},
+    {estimate_occluded: undefined}, {estimate_occluded: 'false'}, {report_confidence: 'true'},
+    {report_confidence: null}, {keypoints: []}, {keypoints: 'nose'},
     {keypoints: [null]}, {keypoints: [{name: '   '}]}, {keypoints: [{name: 'ear'}, {name: 'ear'}]},
     {keypoints: [{name: 'paw', definition: null}]}, {keypoints: [{name: 'ear', definition: '\ud800'}]}
   ]) {
     await assert.rejects(loadTemplate(fields));
+  }
+});
+
+test('templates can opt into or out of confidence, and older templates leave the setting alone', async () => {
+  assert.equal(Object.hasOwn(await loadTemplate(), 'report_confidence'), false);
+  for (const enabled of [true, false]) {
+    assert.equal((await loadTemplate({report_confidence: enabled})).report_confidence, enabled);
   }
 });
 
