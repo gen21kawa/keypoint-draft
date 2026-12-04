@@ -128,6 +128,8 @@ def create_app(*, demo_dir=None):
 
     @app.errorhandler(413)
     def large_upload(error):
+        if request.endpoint == "settings":
+            return jsonify(error="Project settings exceed 1 MiB. Shorten the prompt or keypoint definitions."), 413
         return jsonify(error="File is too large. Choose a standalone skeleton or a smaller project file."), 413
 
     @app.post("/api/skeleton")

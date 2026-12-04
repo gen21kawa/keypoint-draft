@@ -1,5 +1,6 @@
 """Optional Chrome release checks for setting up a project without model requests."""
 
+import json
 import os
 import unittest
 from pathlib import Path
@@ -45,6 +46,52 @@ class SetupBrowserTests(unittest.TestCase):
         self.page.get_by_role("button", name="Start annotation").click()
         expect(self.page.get_by_role("heading", name="Annotate keypoints")).to_be_visible()
         expect(self.page.get_by_role("button", name="Run model")).to_be_enabled()
+
+    def test_import_prompt_draft_edit_and_reopen(self):
+        from playwright.sync_api import expect
+
+        page = self.page
+        project = self.app.project()
+        prompt = page.get_by_label("Annotation prompt", exact=True)
+        folder = Path(self.app.temp.name)
+
+        def choose(path):
+            with page.expect_file_chooser() as chooser:
+                page.locator("#import-prompt").click()
+            chooser.value.set_files(path)
+
+        text = "Annotate the white mouse.\nUse the animal’s own left and right."
+        plain = folder / "鼠.txt"
+        plain.write_text(text, encoding="utf-8")
+        choose(plain)
+        expect(prompt).to_have_value(text)
+
+        structured = folder / "protocol.json"
+        instructions = "Locate the tip of the snout.\nTrace the tail to its base."
+        structured.write_text(json.dumps({"prompt": instructions, "target": "other animal",
+                                          "model": "other-model", "keypoints": ["other-point"]}), encoding="utf-8")
+        choose(structured)
+        expect(prompt).to_have_value(instructions)
+        draft = instructions + "\nMark the hidden ear invisible."
+        prompt.fill(draft)
+        invalid = folder / "broken.json"
+        invalid.write_text('{"prompt":', encoding="utf-8")
+        choose(invalid)
+        expect(page.get_by_role("alert")).to_be_visible()
+        expect(prompt).to_have_value(draft)
+        self.assertEqual(self.app.project()["config"], project["config"])
+
+        with page.expect_response("**/api/settings") as saved:
+            page.get_by_role("button", name="Save settings").click()
+        self.assertTrue(saved.value.ok, saved.value.text())
+        self.assertEqual(self.app.project()["config"], {**project["config"], "prompt": draft})
+        self.app.stop_app(self.app.server)
+        self.app.start_app()
+        page.locator("#image-dir").fill(project["image_dir"])
+        page.get_by_role("button", name="Open folder", exact=True).click()
+        expect(prompt).to_have_value(draft)
+        self.assertEqual(self.model_requests, [])
+        self.assertEqual(self.app.errors, [])
 
     def test_import_sleap_and_deeplabcut_and_edit_landmarks(self):
         import sleap_io as sio

@@ -49,7 +49,10 @@
         <div class="panel config-panel">
           <h3>Subject and landmarks</h3>
           <label for="target">Target</label><input id="target" type="text" required placeholder="White mouse">
-          <label for="prompt">Annotation prompt</label><textarea id="prompt" rows="3" placeholder="Use the animal’s own left and right."></textarea>
+          <div class="field-heading"><label for="prompt">Annotation prompt</label><button class="flat" id="import-prompt" type="button" aria-describedby="prompt-formats">Load prompt file…</button></div>
+          <textarea id="prompt" rows="3" placeholder="Use the animal’s own left and right."></textarea>
+          <span class="field-hint" id="prompt-formats">Use a .txt file, a JSON string, or a .json file with a “prompt” field.</span>
+          <input id="prompt-file" type="file" accept=".txt,.json" hidden>
           <label class="check" for="estimate-occluded"><input type="checkbox" id="estimate-occluded" aria-describedby="occlusion-help">Estimate occluded keypoints</label>
           <span class="field-hint" id="occlusion-help">Allow the model to estimate a hidden landmark when its position can be inferred. Off by default.</span>
           <label for="keypoints">Keypoints</label><span class="field-hint" id="kp-help">One per line. Add an optional definition after a colon.</span>
@@ -63,7 +66,7 @@
         <div class="panel config-panel">
           <h3>Model connection</h3>
           <label for="provider">Provider</label><select id="provider"></select>
-          <div class="model-heading"><label for="model">Vision model</label><button class="flat" type="button" id="refresh-models">Refresh models</button></div>
+          <div class="field-heading"><label for="model">Vision model</label><button class="flat" type="button" id="refresh-models">Refresh models</button></div>
           <select id="model" required aria-describedby="catalog-status"></select>
           <span class="field-hint" id="catalog-status" role="status"></span>
           <div id="custom-model-field" hidden><label for="custom-model">Custom vision model ID</label><input id="custom-model" type="text" spellcheck="false" autocomplete="off" placeholder="Enter the provider’s model ID"></div>

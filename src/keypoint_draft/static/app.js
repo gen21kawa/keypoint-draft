@@ -1,6 +1,7 @@
 import {setupVideoPicker} from './video.mjs';
 import {fittedScale, formatLandmarks, parseLandmarks, pixelPoint} from './geometry.mjs';
 import {projectCostText, runCostText} from './costs.mjs';
+import {readPromptFile} from './prompt.mjs';
 
 const $ = id => document.getElementById(id);
 const ns = 'http://www.w3.org/2000/svg';
@@ -812,7 +813,18 @@ $('cancel-folder').onclick = () => picker.close();
 picker.addEventListener('cancel', event => { if ($('cancel-folder').disabled) event.preventDefault(); });
 $('choose-folder').onclick = () => act(chooseFolder);
 $('demo').onclick = () => act(() => openProject(true));
-$('settings').addEventListener('input', event => { if (event.target !== $('skeleton-file')) dirty = true; });
+$('settings').addEventListener('input', event => { if (event.target.type !== 'file') dirty = true; });
+$('import-prompt').onclick = () => $('prompt-file').click();
+$('prompt-file').onchange = event => {
+  const [file] = event.target.files;
+  event.target.value = '';
+  if (file) void act(async () => {
+    $('prompt').value = await readPromptFile(file);
+    dirty = true;
+    $('error').hidden = true;
+    notice(`Loaded prompt from ${file.name}.`);
+  });
+};
 $('import-skeleton').onclick = () => $('skeleton-file').click();
 $('skeleton-file').onchange = event => {
   const [file] = event.target.files;

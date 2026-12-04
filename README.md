@@ -7,7 +7,7 @@ Draft landmarks on images or selected video frames with a vision-language model,
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/) once, then run this command on macOS, Windows, or Linux:
 
 ```sh
-uvx --python 3.12 --from https://github.com/gen21kawa/keypoint-draft/archive/refs/tags/v0.4.0.zip keypoint-draft
+uvx --python 3.12 --from https://github.com/gen21kawa/keypoint-draft/archive/refs/tags/v0.4.1.zip keypoint-draft
 ```
 
 Your default browser opens the editor. The first launch downloads Python and the required libraries. Choose **Try demo** to review four mouse drawings and export labels without an API key. Keep the terminal open while working. Press Ctrl+C there to exit.
@@ -29,7 +29,8 @@ Choose **Extract frames**, then configure the keypoints and choose **Start annot
 ## Annotate your images
 
 1. Click **Open folder** and select the directory containing your still images in your Mac, Windows, or Linux system folder chooser. **Browse…** lets you select another folder. On Linux, the editor uses Zenity or KDialog when available. The in-app chooser also works on systems without a desktop dialog. You can always paste a path and press Enter. Use one named target per frame, for example the white mouse in a cage with two mice. Supply single-frame images saved in their display orientation. Subfolders can contain images with the same filename.
-2. Describe the target and give annotation instructions such as “Use the animal’s own left and right.” Enter one keypoint per line. A definition after a colon can distinguish sites such as `left_ear: center of the anatomical left ear base`.
+2. Describe the target and give annotation instructions such as “Use the animal’s own left and right.” Type the instructions or choose **Load prompt file…** beside **Annotation prompt**. Select a UTF-8 `.txt` or `.json` file up to 1 MiB. JSON accepts a string or an object such as `{"prompt": "Annotate the white mouse."}`. You can edit the imported text and save it with **Save settings** or **Start annotation**. Reopening the project restores the saved text even if you move the prompt file.
+   Enter one keypoint per line. A definition after a colon can distinguish sites such as `left_ear: center of the anatomical left ear base`.
    You can also choose **Import skeleton…** and open a SLEAP skeleton (JSON or YAML), a small SLEAP labels file (`.slp`), or a DeepLabCut project’s `config.yaml`. The editor imports the landmark order and body connections from one skeleton. Review or edit the names and definitions before starting. Connections appear between placed points and are included in both exports. The file limit is 2 MiB for JSON/YAML and 32 MiB for SLP. For larger labels files, export the skeleton separately from SLEAP.
 3. Choose a provider. Setup loads its catalog of compatible vision models, newest first using the published creation or release date. Undated entries appear last. OpenAI, Gemini, and Claude need an API key to list models for your account. OpenRouter also offers a public list. To refresh with your account, paste a key in the masked field and click **Refresh models**, or set the environment variable before launching. Bundled choices are available offline. You can always select **Custom model…** and type an exact ID. Catalog lookups request model metadata only.
    Select a reasoning effort or keep the provider default. Changing or refreshing the list preserves your selected model.
@@ -69,7 +70,7 @@ The total includes priced requests even when the model returned an incomplete an
 uv run --python 3.12 python -m unittest discover -s tests -v
 ```
 
-For browser coordinate, keypoint parsing, and cost display checks, run `node --test tests/geometry.test.mjs tests/costs.test.mjs`. The offline provider tests use simulated API responses. The export tests read back the written image pixels, coordinates and missing values. The following command also exercises the downstream application readers and training-data generators in an isolated environment:
+For browser coordinate, keypoint parsing, prompt import, and cost display checks, run `node --test tests/geometry.test.mjs tests/prompt.test.mjs tests/costs.test.mjs`. The offline provider tests use simulated API responses. The export tests read back the written image pixels, coordinates and missing values. The following command also exercises the downstream application readers and training-data generators in an isolated environment:
 
 ```sh
 uv run --isolated --python 3.12 --with deeplabcut==3.0.3 --with sleap==1.6.6 --with sleap-nn==0.3.5 python -m unittest discover -s tests -p test_exports.py -v
