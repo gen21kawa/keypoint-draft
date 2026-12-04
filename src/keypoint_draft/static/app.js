@@ -1,5 +1,6 @@
 import {setupVideoPicker} from './video.mjs';
 import {fittedScale, formatLandmarks, parseLandmarks, pixelPoint} from './geometry.mjs';
+import {projectCostText, runCostText} from './costs.mjs';
 
 const $ = id => document.getElementById(id);
 const ns = 'http://www.w3.org/2000/svg';
@@ -137,6 +138,7 @@ async function applyState(newState, startedRun = false) {
   } else {
     setView('setup');
   }
+  updateCosts();
   updateFrameOptions();
   updateExport();
   syncActions();
@@ -147,8 +149,32 @@ async function applyState(newState, startedRun = false) {
     if (job.error) showError(new Error(job.error));
     else {
       const image = project().frames.find(f => f.id === job.frame_id);
-      notice(`Model run finished for ${image ? frameLabel(image) : 'the selected frame'}.`);
+      const lastRun = project().costs?.last_run;
+      const details = lastRun?.frame_id === job.frame_id ? ' · ' + runCostText(lastRun) : '';
+      notice(`Model run finished for ${image ? frameLabel(image) : 'the selected frame'}${details}.`);
     }
+  }
+}
+
+function updateCosts() {
+  const costs = project()?.costs;
+  const lastRun = costs?.last_run;
+  const pending = lastRun?.pending && state.job.running && state.job.frame_id === lastRun.frame_id;
+  const total = costs ? projectCostText(costs, pending) : '';
+  for (const summary of document.querySelectorAll('.project-cost')) {
+    summary.hidden = !costs;
+    summary.textContent = total;
+    if (costs?.estimated_runs) {
+      const note = document.createElement('small');
+      note.textContent = 'Estimates use standard API rates. Free tiers, credits and discounts can change your bill.';
+      summary.append(note);
+    }
+  }
+  $('last-run-cost').hidden = !lastRun;
+  if (lastRun) {
+    const image = project().frames.find(item => item.id === lastRun.frame_id);
+    $('run-cost-amount').textContent = pending ? 'Awaiting cost' : runCostText(lastRun);
+    $('run-cost-source').textContent = [image && frameLabel(image), lastRun.model].filter(Boolean).join(' · ');
   }
 }
 

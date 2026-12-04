@@ -44,7 +44,7 @@
       </section>
     </div>
     <form id="settings" hidden>
-      <div class="section-head"><div><h2>Annotation settings</h2><p id="folder-summary"></p></div></div>
+      <div class="section-head"><div><h2>Annotation settings</h2><p id="folder-summary"></p><p class="project-cost" hidden></p></div></div>
       <div class="config-grid">
         <div class="panel config-panel">
           <h3>Subject and landmarks</h3>
@@ -76,7 +76,7 @@
     </form>
   </section>
   <section class="page wide" id="review" aria-labelledby="review-title" hidden>
-    <div class="page-head"><div><h1 id="review-title">Annotate keypoints</h1><p id="review-summary"></p></div><button class="secondary" id="go-export">Export labels <span aria-hidden="true">↗</span></button></div>
+    <div class="page-head"><div><h1 id="review-title">Annotate keypoints</h1><p id="review-summary"></p><p class="project-cost" hidden></p></div><button class="secondary" id="go-export">Export labels <span aria-hidden="true">↗</span></button></div>
     <div class="review-grid">
       <section class="viewer panel" aria-label="Image editor">
         <div class="viewer-head"><div class="frame-nav"><button class="icon-button" id="prev" aria-label="Previous frame" title="Previous frame (←)">←</button><label class="sr" for="frames">Current frame</label><select id="frames"></select><button class="icon-button" id="next" aria-label="Next frame" title="Next frame (→)">→</button></div><span id="frame-count" class="mono"></span></div>
@@ -90,6 +90,11 @@
           <p id="active-model"></p>
           <button class="secondary" id="run-model" aria-describedby="model-hint">Run model</button>
           <p id="model-hint" class="field-hint"></p>
+          <div id="last-run-cost" hidden>
+            <strong>Last model run</strong>
+            <span id="run-cost-amount"></span>
+            <small id="run-cost-source"></small>
+          </div>
         </section>
         <div class="landmark-head"><h2>Keypoints</h2><span id="point-count" class="mono"></span></div>
         <p class="field-hint">Select a landmark to place it. Drag a point to adjust it.</p>
@@ -101,7 +106,7 @@
     </div>
   </section>
   <section class="page" id="export" aria-labelledby="export-title" hidden>
-    <div class="page-head"><div><h1 id="export-title">Export labels</h1><p>Write the latest keypoint positions and source images to a training project.</p></div></div>
+    <div class="page-head"><div><h1 id="export-title">Export labels</h1><p>Write the latest keypoint positions and source images to a training project.</p><p class="project-cost" hidden></p></div></div>
     <form class="panel export-panel" id="export-form">
       <fieldset><legend>Frames to include</legend><label class="radio-row"><input type="radio" name="scope" value="all" checked> All annotated frames <span id="all-count" class="count"></span></label><label class="radio-row"><input type="radio" name="scope" value="reviewed"> Reviewed frames only <span id="reviewed-count" class="count"></span></label></fieldset>
       <fieldset><legend>Export format</legend><div class="formats"><label class="format"><input type="radio" name="format" value="sleap" checked><span><b>SLEAP</b><small>Editable .slp file with embedded images</small></span></label><label class="format"><input type="radio" name="format" value="deeplabcut"><span><b>DeepLabCut</b><small>Project with config.yaml, images, CSV and HDF5</small></span></label></div></fieldset>

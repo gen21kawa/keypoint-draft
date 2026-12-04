@@ -7,7 +7,7 @@ Draft landmarks on images or selected video frames with a vision-language model,
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/) once, then run this command on macOS, Windows, or Linux:
 
 ```sh
-uvx --python 3.12 --from https://github.com/gen21kawa/keypoint-draft/archive/refs/tags/v0.3.0.zip keypoint-draft
+uvx --python 3.12 --from https://github.com/gen21kawa/keypoint-draft/archive/refs/tags/v0.4.0.zip keypoint-draft
 ```
 
 Your default browser opens the editor. The first launch downloads Python and the required libraries. Choose **Try demo** to review four mouse drawings and export labels without an API key. Keep the terminal open while working. Press Ctrl+C there to exit.
@@ -49,6 +49,14 @@ The editor runs on the loopback interface. A key entered in the browser is held 
 
 The menu uses the provider's account listing where available. OpenAI and Gemini omit some capability metadata, so the editor also uses documented model families to identify compatible models. For Gemini, the editor uses dated snapshots and Google's published release dates when available. [OpenAI model catalog](https://developers.openai.com/api/docs/models) · [Gemini release notes](https://ai.google.dev/gemini-api/docs/changelog) · [Claude Models API](https://platform.claude.com/docs/en/api/models/list) · [OpenRouter Models API](https://openrouter.ai/docs/api/api-reference/models/get-models)
 
+## Annotation costs
+
+After each **Run model**, the editor shows the cost in USD alongside the frame and model. **Project total** adds the costs across frames and models for that image folder or video project. It is saved locally and available when you reopen the project. Reapplying a saved prediction and running the offline demo each cost $0.
+
+OpenRouter supplies a charge in its response. If you bring your own provider key through OpenRouter, the editor combines its fee with the reported upstream inference cost when both are available. Direct OpenAI, Gemini, and Claude requests use token counts and published standard API rates to estimate cost. Account discounts, free tiers, and credits can change what you pay. [OpenRouter usage accounting](https://openrouter.ai/docs/cookbook/administration/usage-accounting) · [OpenAI pricing](https://developers.openai.com/api/docs/pricing) · [Gemini pricing](https://ai.google.dev/gemini-api/docs/pricing) · [Claude pricing](https://platform.claude.com/docs/en/about-claude/pricing)
+
+The total includes priced requests even when the model returned an incomplete annotation. If usage or pricing is unavailable, the editor flags the unpriced run and shows a subtotal for the known costs. Projects created before cost tracking show totals from the upgrade onward.
+
 ## Export compatibility
 
 - **SLEAP** writes editable user instances with embedded image pixels to a portable `.slp` file. For a video project, labeled frames share one video and retain their original frame numbers. The labeled pixels stay available after moving the .slp away from the source.
@@ -61,7 +69,7 @@ The menu uses the provider's account listing where available. OpenAI and Gemini 
 uv run --python 3.12 python -m unittest discover -s tests -v
 ```
 
-For browser coordinate and keypoint parsing checks, run `node --test tests/geometry.test.mjs`. The offline provider tests use simulated API responses. The export tests read back the written image pixels, coordinates and missing values. The following command also exercises the downstream application readers and training-data generators in an isolated environment:
+For browser coordinate, keypoint parsing, and cost display checks, run `node --test tests/geometry.test.mjs tests/costs.test.mjs`. The offline provider tests use simulated API responses. The export tests read back the written image pixels, coordinates and missing values. The following command also exercises the downstream application readers and training-data generators in an isolated environment:
 
 ```sh
 uv run --isolated --python 3.12 --with deeplabcut==3.0.3 --with sleap==1.6.6 --with sleap-nn==0.3.5 python -m unittest discover -s tests -p test_exports.py -v

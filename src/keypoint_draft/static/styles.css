@@ -45,6 +45,8 @@ h2 { font-size: 1.32rem; line-height: 1.22; letter-spacing: -.04em; font-weight:
 h3, legend { font-size: 1.05rem; font-weight: 650; letter-spacing: -.022em; }
 p, .field-hint { color: var(--muted); }
 .page-head p { margin-top: 12px; }
+.page-head .project-cost, .section-head .project-cost { margin-top:4px; color:var(--green); font-size:.87rem; font-variant-numeric:tabular-nums; }
+.project-cost small { display:block; color:var(--muted); font-size:.79rem; }
 .panel { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
 .start-grid { display: grid; grid-template-columns: minmax(0,1.28fr) minmax(0,1fr); gap: 20px; }
 .folder-panel, .demo-info, .config-panel, .export-panel { padding: clamp(19px,2.5vw,33px); }
@@ -135,6 +137,8 @@ input[type=checkbox], input[type=radio] { accent-color: var(--green); }
 .attention { border-top:1px solid var(--line); padding-top:14px; margin:2px 0 12px; align-items:flex-start; }
 #accept, #run-model { width:100%; }
 .frame-model { padding-bottom:10px; margin-bottom:14px; border-bottom:1px solid var(--line); }
+#last-run-cost { display:grid; gap:1px; margin-bottom:4px; font-size:.85rem; font-variant-numeric:tabular-nums; }
+#run-cost-source { color:var(--muted); overflow-wrap:anywhere; }
 #active-model { margin:8px 0 12px; overflow-wrap:anywhere; }
 #change-model { font-size:.85rem; }
 kbd { font: .9em ui-monospace, monospace; border:1px solid #fff6; padding:0 4px; border-radius:3px; }
