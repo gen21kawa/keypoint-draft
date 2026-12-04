@@ -43,8 +43,12 @@ class ProjectTest(unittest.TestCase):
         self.assertEqual(resp.status_code, 200)
         return resp.get_json()
 
-    def run_job(self, project, frame_id):
-        self.post("/api/run", {"project_id": project["id"], "config_id": project["config_id"], "frame_id": frame_id})
+    def run_job(self, project, frame_id, **options):
+        self.post("/api/run", {"project_id": project["id"], "config_id": project["config_id"],
+                               "frame_id": frame_id, **options})
+        return self.wait_job()
+
+    def wait_job(self):
         for _ in range(500):
             state = self.client.get("/api/state").get_json()
             if not state["job"]["running"]:
@@ -84,7 +88,7 @@ class ProjectTest(unittest.TestCase):
         self.assertEqual(table.iloc[0][("keypoint_draft", "nose", "x")], 255)
         self.assertTrue(np.isnan(table.iloc[0][("keypoint_draft", "tail_tip", "y")]))
 
-    def test_run_model_requires_a_single_selected_frame_and_keeps_edits(self):
+    def test_run_model_updates_only_the_selected_frame_and_reuses_predictions(self):
         images = self.parent / "images"
         images.mkdir()
         for n in range(3):
@@ -102,7 +106,7 @@ class ProjectTest(unittest.TestCase):
             calls.append((paths[0].name, instructions))
             if len(calls) == 2:
                 raise ProviderError("Simulated connection error")
-            points = {name: {"x": 1, "y": 1, "visibility": "visible", "valid": True} for name in keypoints}
+            points = {name: {"x": len(calls), "y": 1, "visibility": "visible", "valid": True} for name in keypoints}
             return StubLabels([{"image": paths[0].name, "width": 30, "height": 10,
                                 "instances": [{"id": "animal_1", "keypoints": points}]}])
 
@@ -112,17 +116,30 @@ class ProjectTest(unittest.TestCase):
                             {"frame_id": [first, second]}, {"frame_id": 999}):
                 self.assertEqual(self.client.post("/api/run", json={**base, **invalid}).status_code, 400)
             self.assertEqual(self.client.post("/api/run", json={**base, "config_id": "stale", "frame_id": first}).status_code, 409)
-            frame = self.frame(project, second)
-            self.post(f"/api/frame/{second}", {
-                "project_id": project["id"], "revision": frame["revision"],
-                "points": {"nose": {"x": 29, "y": 9, "visibility": "visible"}}})
+            before = self.frame(project, second)
+            correction = {"nose": {"x": 29, "y": 9, "visibility": "visible"}}
+            edited = self.post(f"/api/frame/{second}", {
+                "project_id": project["id"], "revision": before["revision"], "points": correction})
+            stale = self.client.post("/api/run", json={**base, "frame_id": second, "revision": before["revision"]})
+            self.assertEqual(stale.status_code, 409)
+            self.assertEqual(self.frame(project, second), edited)
             self.assertEqual(calls, [])
-            self.assertIsNone(self.run_job(project, second)["job"]["error"])
-            self.assertEqual(self.frame(project, second)["points"]["nose"]["x"], 29)
+            self.assertIsNone(self.run_job(project, second, revision=edited["revision"])["job"]["error"])
+            fresh = self.frame(project, second)
+            self.assertEqual(fresh["points"]["nose"]["x"], 1)
             self.assertFalse(self.frame(project, first)["annotated"])
+            self.post(f"/api/frame/{second}", {"project_id": project["id"], "revision": fresh["revision"],
+                                               "points": correction, "reviewed": True})
             self.assertIsNone(self.run_job(project, second)["job"]["error"])
+            cached = self.frame(project, second)
+            self.assertEqual(cached["points"], fresh["points"])
+            self.assertFalse(cached["reviewed"])
+            self.assertEqual(len(calls), 1)
+            before_failure = self.post(f"/api/frame/{first}", {
+                "project_id": project["id"], "revision": self.frame(project, first)["revision"],
+                "points": correction, "reviewed": True})
             self.assertIn("connection error", self.run_job(project, first)["job"]["error"])
-            self.assertFalse(self.frame(project, first)["annotated"])
+            self.assertEqual(self.frame(project, first), before_failure)
             self.assertFalse(self.frame(project, third)["annotated"])
             self.assertIsNone(self.run_job(project, first)["job"]["error"])
             self.assertEqual([name for name, _ in calls], ["1.png", "0.png", "0.png"])
@@ -131,20 +148,52 @@ class ProjectTest(unittest.TestCase):
             self.assertEqual(self.client.post("/api/run", json={**base, "frame_id": second}).status_code, 409)
             self.assertIsNone(self.run_job(updated, second)["job"]["error"])
             self.assertEqual(calls[-1], ("1.png", config["prompt"]))
-            self.assertEqual(self.frame(updated, second)["points"]["nose"]["x"], 29)
+            self.assertEqual(self.frame(updated, second)["points"]["nose"]["x"], 4)
             original_target = config["target"]
             config["target"] = "another animal"
             other = self.post("/api/settings", {"project_id": project["id"], "config": config})["project"]
             self.assertIsNone(self.run_job(other, second)["job"]["error"])
-            self.assertEqual(self.frame(other, second)["points"]["nose"]["x"], 1)
+            self.assertEqual(self.frame(other, second)["points"]["nose"]["x"], 5)
             config["target"] = original_target
             restored = self.post("/api/settings", {"project_id": project["id"], "config": config})["project"]
             self.assertIsNone(self.run_job(restored, second)["job"]["error"])
-            self.assertEqual(self.frame(restored, second)["points"]["nose"]["x"], 29)
+            self.assertEqual(self.frame(restored, second)["points"]["nose"]["x"], 4)
         self.assertNotIn(secret, json.dumps(self.client.get("/api/state").get_json()))
         for file in Path(project["project_dir"]).rglob("*"):
             if file.is_file():
                 self.assertNotIn(secret.encode(), file.read_bytes())
+
+    def test_partial_prediction_preserves_manual_positions_in_export(self):
+        import numpy as np
+        import sleap_io as sio
+
+        original = self.project()
+        project = self.post("/api/settings", {
+            "project_id": original["id"], "config": {**original["config"], "provider": "openai", "model": "test-vision"},
+        })["project"]
+        frame = self.frame(project)
+        manual = {"nose": (4, 6), "tail_base": (123, 45), "tail_tip": (201, 11)}
+        points = {name: {"x": x, "y": y, "visibility": "visible"} for name, (x, y) in manual.items()}
+        self.post(f"/api/frame/{frame['id']}", {
+            "project_id": project["id"], "revision": frame["revision"], "points": points})
+        prediction = {"image": frame["name"], "instance_id": "animal_1", "keypoints": {
+            "nose": {"x": 51, "y": 32, "visibility": "visible"},
+            "tail_base": {"x": frame["width"] + 1, "y": 4, "visibility": "visible"},
+            "tail_tip": {"x": None, "y": None, "visibility": "unknown"},
+        }}
+        with patch("keypoint_draft.providers.infer", return_value=(json.dumps(prediction), {})) as infer:
+            self.assertIsNone(self.run_job(project, frame["id"])["job"]["error"])
+            infer.assert_called_once()
+
+        reopened = self.post("/api/open", {"image_dir": project["image_dir"]})["project"]
+        saved = self.frame(reopened, frame["id"])
+        expected = [(51, 32), manual["tail_base"], manual["tail_tip"]]
+        self.assertEqual([(saved["points"][name]["x"], saved["points"][name]["y"]) for name in manual], expected)
+        self.post(f"/api/frame/{frame['id']}", {
+            "project_id": reopened["id"], "revision": saved["revision"], "reviewed": True})
+        export = self.post("/api/export", {"project_id": reopened["id"], "format": "sleap", "scope": "reviewed"})
+        labels = sio.load_slp(export["path"])
+        np.testing.assert_equal(labels[0].user_instances[0].numpy(), expected)
 
     def test_bounds_stale_source_and_safe_endpoint_access(self):
         project = self.project()
@@ -187,13 +236,18 @@ class ProjectTest(unittest.TestCase):
         image.write_bytes(source)
         self.assertEqual(self.frame(self.project())["points"]["nose"]["x"], 20)
 
-    def test_edit_completed_frame_while_another_frame_runs(self):
+    def test_edit_keypoints_while_a_model_request_is_running(self):
         project = self.project()
         config = project["config"]
         config["prompt"] += " Check the tail."
         project = self.post("/api/settings", {"project_id": project["id"], "config": config})["project"]
         frame = self.frame(project)
         other = project["frames"][1]["id"]
+        initial = self.frame(project, other)
+        placed = {"x": 20, "y": 15, "visibility": "visible"}
+        before = self.post(f"/api/frame/{other}", {"project_id": project["id"], "revision": initial["revision"],
+                                                   "points": {"nose": placed, "tail_base": placed}})
+        moved = {"x": 201, "y": 33, "visibility": "visible"}
         from keypoint_draft.annotate import Annotator
 
         annotate = Annotator.annotate
@@ -207,18 +261,20 @@ class ProjectTest(unittest.TestCase):
             self.post("/api/run", {"project_id": project["id"], "config_id": project["config_id"], "frame_id": other})
             try:
                 self.assertTrue(fetching.wait(timeout=3))
+                self.post(f"/api/frame/{other}", {"project_id": project["id"], "revision": before["revision"],
+                                                  "points": {"nose": moved}})
                 self.post("/api/frame/" + str(frame["id"]), {
                     "project_id": project["id"], "revision": frame["revision"], "reviewed": True})
                 self.assertEqual(self.client.post("/api/demo", json={}).status_code, 409)
             finally:
                 release.set()
-            for _ in range(500):
-                state = self.client.get("/api/state").get_json()
-                if not state["job"]["running"]:
-                    break
-                time.sleep(.01)
-            self.assertFalse(state["job"]["running"])
+            state = self.wait_job()
+            self.assertIsNone(state["job"]["error"])
             self.assertEqual(state["project"]["counts"], {"all": 4, "reviewed": 1})
+            result = self.frame(project, other)
+            self.assertEqual(result["points"]["nose"], {**moved, "valid": True})
+            self.assertEqual(result["points"]["tail_base"]["x"], initial["points"]["tail_base"]["x"])
+            self.assertEqual(result["points"]["tail_base"]["y"], initial["points"]["tail_base"]["y"])
 
 
 if __name__ == "__main__":

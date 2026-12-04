@@ -220,7 +220,7 @@ def create_app(*, demo_dir=None):
         with lock:
             return jsonify(selected(data.get("project_id")).edit(frame_id, data))
 
-    def worker(active, config, frame_id, key):
+    def worker(active, config, frame_id, start_revision, key):
         try:
             recipe = signature(config)
             with active.transaction() as db:
@@ -229,6 +229,7 @@ def create_app(*, demo_dir=None):
                 row = active.row(db, frame_id)
                 path = active.source(row)
                 cached = active.model_current(db, row, config)
+            record = None
             if not cached:
                 engine = Annotator(provider=config["provider"], model=config["model"], reasoning_effort=config["effort"],
                                    api_key=key, cache_dir=active.directory / "cache")
@@ -236,7 +237,8 @@ def create_app(*, demo_dir=None):
                 labels = engine.annotate([path], animal=config["target"], keypoints=definitions,
                                          instructions=config["prompt"], image_root=active.root,
                                          estimate_occluded=config.get("estimate_occluded", False))
-                active.submit(frame_id, labels.records[0], config)
+                record = labels.records[0]
+            active.submit(frame_id, record, config, replace_edits_through=start_revision)
             with lock:
                 job["done"] = 1
         except Exception as error:
@@ -260,12 +262,16 @@ def create_app(*, demo_dir=None):
             if type(frame_id) is not int or data.get("mode", "one") != "one":
                 raise ValueError("Run model requires one selected frame.")
             with active.transaction() as db:
-                active.source(active.row(db, frame_id))
+                row = active.row(db, frame_id)
+                active.source(row)
+                start_revision = row["revision"]
+                if "revision" in data and (type(data["revision"]) is not int or data["revision"] != start_revision):
+                    raise Conflict("The frame changed. Check the updated points before running the model.")
                 config = active.config(db)
                 if data.get("config_id") != signature(config):
                     raise Conflict("The annotation settings changed. Reload them before running the model.")
             job.update(running=True, total=1, done=0, error=None, frame_id=frame_id, mode="one")
-            Thread(target=worker, args=(active, config, frame_id, keys.get(config["provider"])),
+            Thread(target=worker, args=(active, config, frame_id, start_revision, keys.get(config["provider"])),
                    name="keypoint-draft-annotation", daemon=True).start()
             return jsonify(state())
 

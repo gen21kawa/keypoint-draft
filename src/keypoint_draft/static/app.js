@@ -109,7 +109,8 @@ async function go(next) {
   if (next === 'review') await selectFrame(frame?.id);
 }
 
-function applyState(newState) {
+async function applyState(newState, startedRun = false) {
+  const completed = (state.job.running || startedRun) && !newState.job.running && newState.job.frame_id != null;
   const changed = (project()?.id ?? null) !== (newState.project?.id ?? null);
   state = newState;
   if (changed) {
@@ -135,6 +136,15 @@ function applyState(newState) {
   updateExport();
   syncActions();
   updateProgress();
+  if (completed && !changed) {
+    const job = newState.job;
+    if (view === 'review' && frame?.id === job.frame_id) await selectFrame(frame.id);
+    if (job.error) showError(new Error(job.error));
+    else {
+      const image = project().frames.find(f => f.id === job.frame_id);
+      notice(`Model run finished for ${image?.name || 'the selected frame'}.`);
+    }
+  }
 }
 
 function syncActions() {
@@ -286,7 +296,7 @@ async function saveSettings() {
     estimate_occluded: $('estimate-occluded').checked};
   const body = {project_id: project().id, config_id: formConfigId, config};
   if ($('api-key').value.trim()) body.api_key = $('api-key').value.trim();
-  applyState(await request('/api/settings', body));
+  await applyState(await request('/api/settings', body));
   formConfigId = project().config_id;
   formEdges = project().config.edges || [];
   $('api-key').value = '';
@@ -298,7 +308,7 @@ async function openProject(demo, path = $('image-dir').value.trim(), previousPro
     image_dir: path, previous_project_id: previousProjectId
   });
   if (picker.open) picker.close();
-  applyState(data);
+  await applyState(data);
   fillSettings();
   dirty = false;
   $('api-key').value = '';
@@ -403,9 +413,9 @@ async function startAnnotation() {
 
 async function runModel() {
   if (view !== 'review' || !frame || !imageReady || state.job.running) return;
-  const body = {project_id: project().id, config_id: project().config_id, frame_id: frame.id};
+  const body = {project_id: project().id, config_id: project().config_id, frame_id: frame.id, revision: frame.revision};
   $('error').hidden = true;
-  applyState(await request('/api/run', body));
+  await applyState(await request('/api/run', body), true);
 }
 
 function updateProgress() {
@@ -421,17 +431,7 @@ function updateProgress() {
 
 async function poll() {
   if (busy || drag) { pollTimer = setTimeout(poll, 450); return; }
-  await act(async () => {
-    const wasAnnotated = frame?.annotated;
-    const data = await request('/api/state');
-    applyState(data);
-    const entry = project()?.frames.find(f => f.id === frame?.id);
-    if (view === 'review' && (!state.job.running || (!!entry?.annotated !== !!wasAnnotated))) await selectFrame(frame?.id);
-    if (!state.job.running) {
-      if (state.job.error) showError(new Error(state.job.error));
-      else notice('Annotation complete. Changes saved.');
-    }
-  });
+  await act(async () => { await applyState(await request('/api/state')); });
   if (state.job?.running) {
     clearTimeout(pollTimer);
     pollTimer = setTimeout(poll, 650);
@@ -439,7 +439,7 @@ async function poll() {
 }
 
 async function refresh() {
-  applyState(await request('/api/state'));
+  await applyState(await request('/api/state'));
   if (view === 'review') await selectFrame(frame?.id);
 }
 
@@ -475,8 +475,9 @@ function renderFrame() {
   const config = project().config;
   const providerName = providers.find(p => p.id === config.provider)?.name || 'Offline demo';
   $('active-model').textContent = [providerName, config.model, config.effort].filter(Boolean).join(' · ');
-  $('model-hint').textContent = !frame ? '' : frame.model_current ? 'This frame already has results for these settings.' :
-    config.provider === 'mock' ? 'Runs on this frame offline.' : 'Sends only this frame to the selected provider.';
+  const source = frame?.model_current ? 'Reuses the saved prediction for this frame.' :
+    config.provider === 'mock' ? 'Runs on this frame offline.' : `Only this image may be sent to ${providerName}.`;
+  $('model-hint').textContent = frame ? source + (frame.annotated ? ' Predicted positions replace existing points.' : '') : '';
   const points = frame?.points || {};
   if (!selected || !Object.hasOwn(points, selected)) selected = orderedNames()[0] || null;
   if (frame) {
@@ -677,7 +678,7 @@ async function edit(change) {
     $('save-status').textContent = 'Save failed';
     throw error;
   }
-  applyState(await request('/api/state'));
+  await applyState(await request('/api/state'));
   if (itemList().some(f => f.id === id)) renderFrame();
   else await selectFrame();
   if (frame?.id === id) $('save-status').textContent = frame.reviewed ? 'Reviewed' : 'Saved';
@@ -795,7 +796,7 @@ document.addEventListener('keydown', e => {
 void act(async () => {
   const [catalog, data] = await Promise.all([request('/api/providers'), request('/api/state')]);
   providers = catalog;
-  applyState(data);
+  await applyState(data);
   if (project()?.counts.all) await go('review');
   else if (project()) setView('setup');
 });

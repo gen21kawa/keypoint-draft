@@ -45,10 +45,14 @@ class OcclusionProjectTests(unittest.TestCase):
             frame = self.api.frame(legacy, ident)
             self.assertTrue(frame["model_current"])
             self.assertTrue(frame["reviewed"])
+            self.assertEqual(frame["points"]["nose"]["x"], 9)
             self.assertNotIn("estimate_occluded", legacy["config"])
             off = self.configure(legacy, False)
             self.assertEqual(off["config_id"], legacy["config_id"])
             self.assertIsNone(self.api.run_job(off, ident)["job"]["error"])
+            frame = self.api.frame(off, ident)
+            self.assertEqual(frame["points"]["nose"], {"x": 1, "y": 2, "visibility": "visible", "valid": True})
+            self.assertFalse(frame["reviewed"])
             infer.assert_not_called()
 
             on = self.configure(off, True)
@@ -62,7 +66,7 @@ class OcclusionProjectTests(unittest.TestCase):
             self.assertTrue(frame["model_current"])
             self.assertFalse(frame["reviewed"])
             self.assertEqual(frame["points"]["ear"], {**estimated, "valid": True})
-            self.assertEqual(frame["points"]["nose"]["x"], 9)  # Original human correction.
+            self.assertEqual(frame["points"]["nose"]["x"], 1)
 
             moved = {**estimated, "x": 20.5, "y": 3.25}
             edit = {"project_id": on["id"], "revision": frame["revision"]}

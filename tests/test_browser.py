@@ -231,13 +231,35 @@ class BrowserTests(unittest.TestCase):
         expect(page.locator("#frames")).to_have_value(str(second["id"]))
         self.assertEqual(requests, [])
         self.assertFalse(self.project()["frames"][0]["annotated"])
-        page.get_by_role("button", name="Run model").click()
-        expect(page.locator("#model-hint")).to_contain_text("already has results")
-        self.assertEqual(requests, [{"project_id": project["id"], "config_id": project["config_id"], "frame_id": second["id"]}])
-        frame = page.request.get(self.base_url + f"/api/frame/{second['id']}", params={"project_id": project["id"]}).json()
-        self.assertAlmostEqual(frame["points"]["nose"]["x"], 30, delta=1)
-        self.assertAlmostEqual(frame["points"]["nose"]["y"], 20, delta=1)
+        route = self.base_url + f"/api/frame/{second['id']}"
+        params = {"project_id": project["id"]}
+        marker = page.locator('#markers [data-name="nose"]')
+        run = page.get_by_role("button", name="Run model")
+        before = page.request.get(route, params=params).json()
+        self.assertAlmostEqual(before["points"]["nose"]["x"], 30, delta=1)
+        run.click()
+        expect(page.locator("#model-hint")).to_contain_text("Reuses the saved prediction")
+        frame = page.request.get(route, params=params).json()
+        predicted = frame["points"]["nose"]
         self.assertTrue(frame["model_current"])
+        self.assertGreater(abs(predicted["x"] - before["points"]["nose"]["x"]), 2)
+        # Matrix translation is the displayed marker's original-image position.
+        rendered = marker.evaluate("(node) => { const m = node.transform.baseVal[0].matrix; return [m.e, m.f] }")
+        self.assertAlmostEqual(rendered[0], predicted["x"], places=4)
+        self.assertAlmostEqual(rendered[1], predicted["y"], places=4)
+
+        self.wait_for_save(lambda: page.mouse.click(*self.screen_point(12, 14)))
+        edited = page.request.get(route, params=params).json()
+        self.assertAlmostEqual(edited["points"]["nose"]["x"], 12, delta=1)
+        with page.expect_response(lambda res: res.request.method == "GET" and res.url.startswith(route + "?")):
+            run.click()
+        page.wait_for_function("""([x, y]) => {
+            const p = document.querySelector('#markers [data-name="nose"]').transform.baseVal[0].matrix;
+            return Math.abs(p.e - x) < 0.001 && Math.abs(p.f - y) < 0.001;
+        }""", arg=[predicted["x"], predicted["y"]])
+        self.assertEqual(page.request.get(route, params=params).json()["points"]["nose"], predicted)
+        common = {"project_id": project["id"], "config_id": project["config_id"], "frame_id": second["id"]}
+        self.assertEqual(requests, [{**common, "revision": f["revision"]} for f in (before, edited)])
         self.assertFalse(self.project()["frames"][0]["annotated"])
         self.assertEqual(self.errors, [])
 

@@ -121,6 +121,9 @@ class Project:
             db.execute("INSERT OR IGNORE INTO settings VALUES (1, ?)", (_dump(initial_config or default_config()),))
             db.execute("""CREATE TABLE IF NOT EXISTS corrections (frame_id INTEGER, target TEXT, edits TEXT NOT NULL,
                           PRIMARY KEY(frame_id, target))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS point_changes (
+                frame_id INTEGER, target TEXT, name TEXT, edit_revision INTEGER NOT NULL DEFAULT 0,
+                last_replaced_edit TEXT, PRIMARY KEY(frame_id, target, name))""")
             db.execute("""CREATE TABLE IF NOT EXISTS frame_labels (
                 frame_id INTEGER, target TEXT, draft TEXT, recipe TEXT, annotated INTEGER DEFAULT 0,
                 attention INTEGER DEFAULT 0, reviewed_names TEXT, PRIMARY KEY (frame_id, target))""")
@@ -253,24 +256,56 @@ class Project:
         with self.transaction() as db:
             return self._view(db, self.row(db, frame_id), self.config(db))
 
-    def submit(self, frame_id, record, config):
-        """Install a new provider draft while retaining the latest user corrections."""
+    def _replace_edits(self, db, frame_id, config, record, through):
+        target = config["target"]
+        edits = self._edits(db, frame_id, target)
+        predictions = record["instances"][0]["keypoints"]
+        newer = {row[0] for row in db.execute("""SELECT name FROM point_changes
+                 WHERE frame_id=? AND target=? AND edit_revision>?""", (frame_id, target, through))}
+        replaced = []
+        for name in point_names(config):
+            point = predictions.get(name)
+            if (name in edits and name not in newer and point and point.get("valid", True)
+                    and point["x"] is not None and point["y"] is not None):
+                replaced.append((frame_id, target, name, _dump(edits.pop(name))))
+        if replaced:
+            db.executemany("""INSERT INTO point_changes (frame_id, target, name, last_replaced_edit)
+                           VALUES (?, ?, ?, ?) ON CONFLICT(frame_id, target, name) DO UPDATE SET
+                           last_replaced_edit=excluded.last_replaced_edit""", replaced)
+            db.execute("UPDATE corrections SET edits=? WHERE frame_id=? AND target=?", (_dump(edits), frame_id, target))
+        return len(replaced)
+
+    def submit(self, frame_id, record, config, *, replace_edits_through=None):
+        """Apply a fresh or stored draft; an explicit run may replace pre-existing corrections."""
         with self.transaction(write=True) as db:
             row = self.row(db, frame_id)
             path = self.source(row)
             if self.config(db) != config:
                 raise Conflict("Annotation settings changed. Run the model with the current settings.")
-            if self.model_current(db, row, config):
+            saved = self._saved(db, frame_id, config["target"])
+            cached = bool(saved and saved["recipe"] == model_recipe(config))
+            if cached:
+                if replace_edits_through is None:
+                    return
+                record = json.loads(saved["draft"])
+            else:
+                if record is None:
+                    raise Conflict("The saved model result changed. Run the model again.")
+                if record["image"] != row["name"]:
+                    raise ValueError("The model result belongs to another frame.")
+                Labels([record], self.root)
+                db.execute("""INSERT INTO frame_labels (frame_id,target,draft,recipe) VALUES (?,?,?,?)
+                              ON CONFLICT(frame_id,target) DO UPDATE SET draft=excluded.draft, recipe=excluded.recipe""",
+                           (frame_id, config["target"], _dump(record), model_recipe(config)))
+            replaced = 0
+            if replace_edits_through is not None:
+                replaced = self._replace_edits(db, frame_id, config, record, replace_edits_through)
+            if cached and not replaced:
                 return
-            if record["image"] != row["name"]:
-                raise ValueError("The model result belongs to another frame.")
-            Labels([record], self.root)
-            digest = record.get("metadata", {}).get("image_sha256") or _image_digest(path)
-            db.execute("""INSERT INTO frame_labels (frame_id,target,draft,recipe) VALUES (?,?,?,?)
-                          ON CONFLICT(frame_id,target) DO UPDATE SET draft=excluded.draft,
-                          recipe=excluded.recipe, reviewed_names=NULL""",
-                       (frame_id, config["target"], _dump(record), model_recipe(config)))
+            db.execute("UPDATE frame_labels SET reviewed_names=NULL WHERE frame_id=? AND target=?",
+                       (frame_id, config["target"]))
             self._update_summary(db, frame_id, config)
+            digest = record.get("metadata", {}).get("image_sha256") or row["digest"] or _image_digest(path)
             db.execute("UPDATE frames SET digest=?, revision=revision+1 WHERE id=?", (digest, frame_id))
 
     def edit(self, frame_id, payload):
@@ -294,6 +329,9 @@ class Project:
                 edits[name] = {"x": point["x"], "y": point["y"], "visibility": point["visibility"], "valid": True}
             if updated:
                 db.execute("INSERT OR REPLACE INTO corrections VALUES (?, ?, ?)", (frame_id, config["target"], _dump(edits)))
+                db.executemany("""INSERT INTO point_changes (frame_id,target,name,edit_revision) VALUES (?,?,?,?)
+                               ON CONFLICT(frame_id,target,name) DO UPDATE SET edit_revision=excluded.edit_revision""",
+                               [(frame_id, config["target"], name, row["revision"] + 1) for name in updated])
             db.execute("INSERT OR IGNORE INTO frame_labels (frame_id,target) VALUES (?,?)", (frame_id, config["target"]))
             view = self._view(db, row, config)
             Labels([self._record(view)], self.root)
