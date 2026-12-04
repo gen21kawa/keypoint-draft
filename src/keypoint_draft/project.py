@@ -14,6 +14,7 @@ from .annotate import image_files
 from .providers import DEFAULT_MODELS, validate_model
 from .skeleton import validate_edges
 from .schema import Labels, empty_point, image_path, names_and_definitions
+from .video import video_origin
 
 
 class Conflict(ValueError):
@@ -112,6 +113,8 @@ class Project:
         self.db = self.directory / "project.sqlite3"
         self.id = uuid4().hex  # changing projects invalidates requests queued in old tabs
         self.demo = demo
+        origin = video_origin(self.root)
+        self.video_source = {k: origin[k] for k in ("path", "total_frames", "source_id")} if origin else None
         with self.transaction(write=True) as db:
             db.execute("CREATE TABLE IF NOT EXISTS settings (singleton INTEGER PRIMARY KEY, config TEXT NOT NULL)")
             db.execute("""CREATE TABLE IF NOT EXISTS frames (
@@ -194,7 +197,8 @@ class Project:
                                "reviewed": annotated and row["reviewed_names"] == names,
                                "needs_attention": annotated and bool(row["attention"])})
             return {"id": self.id, "image_dir": str(self.root), "project_dir": str(self.directory),
-                    "demo": self.demo, "config": config, "config_id": signature(config), "frames": frames,
+                    "demo": self.demo, "video_source": self.video_source,
+                    "config": config, "config_id": signature(config), "frames": frames,
                     "counts": {"all": sum(f["annotated"] for f in frames), "reviewed": sum(f["reviewed"] for f in frames)}}
 
     @staticmethod

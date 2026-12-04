@@ -14,10 +14,11 @@ from PIL import Image
 from .annotate import Annotator
 from .catalog import ModelCatalog
 from .folders import list_folders
-from .native_folder import NativePickerUnavailable, choose_native_folder
+from .native_folder import NativePickerUnavailable, choose_native_folder, choose_native_video
 from .project import Conflict, Project, open_demo, signature
 from .providers import provider_catalog
 from .skeleton import max_skeleton_bytes, parse_skeleton
+from .video import extract_video, inspect_video, preview_frame, sample_indices
 
 
 def create_app(*, demo_dir=None):
@@ -134,8 +135,9 @@ def create_app(*, demo_dir=None):
 
     @app.get("/api/folders")
     def browse_folders():
-        return jsonify(list_folders(request.args.get("path")))
+        return jsonify(list_folders(request.args.get("path"), video=request.args.get("kind") == "video"))
 
+    @app.post("/api/videos/choose")
     @app.post("/api/folders/choose")
     def system_folder():
         initial = payload().get("initial")
@@ -147,7 +149,8 @@ def create_app(*, demo_dir=None):
         if not picker_lock.acquire(blocking=False):
             return jsonify(status="unavailable")
         try:
-            path = choose_native_folder(initial)
+            picker = choose_native_video if request.path == "/api/videos/choose" else choose_native_folder
+            path = picker(initial)
         except NativePickerUnavailable:
             return jsonify(status="unavailable")
         finally:
@@ -160,6 +163,54 @@ def create_app(*, demo_dir=None):
     def read_state():
         return jsonify(state())
 
+    @app.post("/api/video/inspect")
+    def inspect_source():
+        return jsonify(inspect_video(payload().get("path")))
+
+    @app.get("/api/video/preview")
+    def video_preview():
+        index = request.args.get("frame", type=int)
+        image = preview_frame(request.args.get("path"), request.args.get("source_id"), index)
+        return send_file(BytesIO(image), mimetype="image/png")
+
+    def check_previous(data):
+        if "previous_project_id" in data and data["previous_project_id"] != (project.id if project else None):
+            raise Conflict("The active project changed. Choose the source again.")
+
+    @app.post("/api/video/open")
+    def open_video():
+        nonlocal project
+        data = payload()
+        with lock:
+            idle()
+            check_previous(data)
+            previous = project
+        # A long decode must leave the current editor responsive. Publish the
+        # new project only after the complete selection is available on disk.
+        source = inspect_video(data.get("path"))
+        if source["source_id"] != data.get("source_id"):
+            raise Conflict("The video changed. Inspect it again before choosing frames.")
+        method = data.get("method")
+        if method == "exact":
+            indices = data.get("indices")
+        elif method == "resume":
+            indices = source["selected"]
+        elif method == "uniform":
+            indices = sample_indices(source["total_frames"], data.get("count"))
+        elif method == "diverse":
+            from .video_selection import diverse_indices
+            indices = diverse_indices(source["path"], source["total_frames"], data.get("count"))
+        else:
+            raise ValueError("Choose how to select video frames.")
+        folder = extract_video(source["path"], source["source_id"], indices)
+        with lock:
+            idle()
+            if project is not previous:
+                raise Conflict("The active project changed. Reopen the video to use its saved selection.")
+            project = Project(folder)
+            job.update(done=0, total=0, error=None, frame_id=None, mode=None)
+            return jsonify(state())
+
     @app.post("/api/open")
     @app.post("/api/demo")
     def open_project():
@@ -167,8 +218,7 @@ def create_app(*, demo_dir=None):
         data = payload()
         with lock:
             idle()
-            if "previous_project_id" in data and data["previous_project_id"] != (project.id if project else None):
-                raise Conflict("The active project changed. Choose the folder again.")
+            check_previous(data)
             if request.path == "/api/demo":
                 project = open_demo(demo_home)
             else:

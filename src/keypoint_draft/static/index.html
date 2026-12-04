@@ -22,19 +22,20 @@
   <div id="error" role="alert" hidden><span id="error-text"></span><button type="button" id="dismiss-error" aria-label="Dismiss error">×</button></div>
   <div id="progress" role="status" hidden><span class="spinner" aria-hidden="true"></span><span id="progress-text"></span></div>
   <section class="page" id="setup" aria-labelledby="setup-title">
-    <div class="page-head"><div><h1 id="setup-title">Project setup</h1><p>Start with a folder of still images, or explore the editor with sample frames.</p></div></div>
+    <div class="page-head"><div><h1 id="setup-title">Project setup</h1><p>Open a folder of still images, choose frames from a video, or try the mouse demo.</p></div></div>
     <div class="start-grid">
       <section class="panel folder-panel">
         <span class="folder-icon" aria-hidden="true"></span>
-        <h2>Open an image folder</h2>
-        <p>Choose a folder on this computer or paste its path.</p>
+        <h2>Open images or video</h2>
+        <p>Choose an image folder or extract frames from a local video.</p>
         <form id="open-form">
           <label for="image-dir">Image folder path</label>
           <div class="path-row">
             <input id="image-dir" type="text" placeholder="/path/to/your/images" spellcheck="false" autocomplete="off">
             <button class="secondary" type="button" id="browse-btn" aria-haspopup="dialog">Browse…</button>
           </div>
-          <button class="primary" type="submit" id="open-btn">Open folder <span aria-hidden="true">→</span></button>
+          <div class="source-actions"><button class="primary" type="submit" id="open-btn">Open folder <span aria-hidden="true">→</span></button>
+            <button class="secondary" type="button" id="open-video" aria-haspopup="dialog">Open video…</button></div>
         </form>
       </section>
       <section class="panel demo-panel">
@@ -110,9 +111,56 @@
   </section>
   <div id="notice" role="status" hidden></div>
 </main>
+<dialog id="video-dialog" aria-labelledby="video-title">
+  <h2 id="video-title">Choose video frames</h2>
+  <form id="video-path-form">
+    <label for="video-path">Video file path</label>
+    <div class="path-row">
+      <input id="video-path" type="text" required placeholder="/path/to/recording.mp4" spellcheck="false" autocomplete="off">
+      <button type="button" id="browse-video" class="secondary">Browse…</button>
+      <button type="submit" id="inspect-video" class="secondary">Inspect</button>
+    </div>
+  </form>
+  <p id="video-status" class="field-hint" role="status"></p>
+  <form id="video-selection" hidden>
+    <fieldset id="video-fields">
+      <legend id="video-total"></legend>
+      <label for="video-method">Select frames</label>
+      <select id="video-method">
+        <option value="uniform">Evenly spaced</option>
+        <option value="diverse">Visually diverse</option>
+        <option value="exact">Exact frame numbers</option>
+      </select>
+      <span id="video-method-help" class="field-hint"></span>
+      <div id="sample-video-frames"><label for="video-count">Number of frames</label>
+        <input id="video-count" type="number" min="1" step="1" required></div>
+      <div id="exact-video-frames" hidden>
+        <div class="preview-surface">
+          <img id="video-preview" alt="Preview of the selected video frame" hidden>
+          <span id="video-preview-status" role="status"></span>
+        </div>
+        <label for="preview-index">Preview frame</label>
+        <div class="preview-controls">
+          <input id="preview-slider" type="range" min="0" step="1" aria-label="Preview frame slider">
+          <input id="preview-index" type="number" min="0" step="1" aria-label="Preview frame number">
+          <button class="secondary" type="button" id="add-preview" disabled>Add frame</button>
+        </div>
+        <label for="video-indices">Selected frame numbers</label>
+        <input id="video-indices" type="text" required autocomplete="off" spellcheck="false" placeholder="0, 12, 45" aria-describedby="indices-help">
+        <span class="field-hint" id="indices-help">Enter numbers separated by commas, or add frames from the preview.</span>
+      </div>
+    </fieldset>
+  </form>
+  <p id="video-existing" class="field-hint" hidden></p>
+  <div class="folder-footer">
+    <button type="button" id="cancel-video" class="secondary">Cancel</button>
+    <button type="button" id="resume-video" class="secondary" hidden>Reopen saved frames</button>
+    <button type="submit" form="video-selection" id="extract-video" class="primary" hidden>Extract frames</button>
+  </div>
+</dialog>
 <dialog id="native-picker-wait" aria-labelledby="native-picker-title">
   <h2 id="native-picker-title" tabindex="-1" autofocus>Choose a folder on your computer</h2>
-  <p role="status">Waiting for the system folder picker…</p>
+  <p id="native-picker-status" role="status">Waiting for the system folder picker…</p>
   <div class="folder-footer">
     <button class="secondary" type="button" id="browse-in-app">Browse in the app</button>
   </div>

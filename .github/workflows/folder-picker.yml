@@ -7,6 +7,7 @@ on:
       - 'tests/test_*folder*.py'
       - 'tests/test_native_route.py'
       - 'tests/windows_picker_smoke.py'
+      - 'tests/test_video*.py'
       - 'pyproject.toml'
       - '.github/workflows/folder-picker.yml'
   pull_request:
@@ -15,6 +16,7 @@ on:
       - 'tests/test_*folder*.py'
       - 'tests/test_native_route.py'
       - 'tests/windows_picker_smoke.py'
+      - 'tests/test_video*.py'
       - 'pyproject.toml'
       - '.github/workflows/folder-picker.yml'
 
@@ -39,6 +41,8 @@ jobs:
       - run: keypoint-draft --help
       - run: python -m unittest discover -s tests -p "test_*folder*.py" -v
       - run: python -m unittest discover -s tests -p "test_native_route.py" -v
+      - name: Exercise local video frame selection and export
+        run: python -m unittest discover -s tests -p "test_video*.py" -v
 
       - name: Open and cancel a real Linux picker
         if: runner.os == 'Linux'

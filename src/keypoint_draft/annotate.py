@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 from io import BytesIO
 from pathlib import Path
 
@@ -9,6 +10,7 @@ from filelock import FileLock
 from PIL import Image
 
 from . import providers
+from .video import video_origin
 from .prompts import protocol
 from .schema import COORDINATES, Labels, names_and_definitions, parse_points, read_json, save_json
 
@@ -29,7 +31,19 @@ def image_files(images, image_root):
     if single and items[0].is_dir():
         directory = items[0].resolve()
         root = root or directory
-        items = sorted(p for p in directory.rglob("*") if p.is_file() and p.suffix.lower() in IMAGE_TYPES)
+        origin = video_origin(directory)
+        if origin:
+            items = [directory / name for name in origin["frames"]]
+        else:
+            items = []
+            for folder, dirs, files in os.walk(directory):
+                base = Path(folder)
+                dirs[:] = [name for name in dirs if not (
+                    (name.endswith(".keypoint-draft-video") and (base / name / "index.json").is_file()) or
+                    (name.endswith(".keypoint-draft") and (base / name / "project.sqlite3").is_file())
+                )]
+                items.extend(base / name for name in files if Path(name).suffix.lower() in IMAGE_TYPES and (base / name).is_file())
+            items.sort()
     if not items:
         raise ValueError("No input images")
     paths = [p.resolve(strict=True) for p in items]

@@ -67,6 +67,25 @@ class NativeFolderTests(unittest.TestCase):
                 with self.assertRaises(native.NativePickerUnavailable):
                     native.choose_native_folder()
 
+    def test_native_video_file_pickers(self):
+        video = self.start / "clip.mov"
+        video.touch()
+        for system in ("darwin", "win32", "linux"):
+            with self.subTest(system=system), patch.object(native.sys, "platform", system), patch.dict(
+                os.environ, DISPLAY=":0", XDG_CURRENT_DESKTOP="GNOME",
+            ), patch.object(native.shutil, "which", return_value="/usr/bin/zenity"):
+                self.reply(output=os.fsencode(video) + b"\n")
+                self.assertEqual(native.choose_native_video(str(video)), str(video))
+                command = self.run.call_args.args[0]
+                if system == "darwin":
+                    self.assertEqual(command[-2:], [str(self.start), "video"])
+                    self.assertIn("choose file", command[2])
+                elif system == "win32":
+                    self.assertIn("OpenFileDialog", command[-1])
+                    self.assertEqual(self.run.call_args.kwargs["env"]["KEYPOINT_DRAFT_PICKER_KIND"], "video")
+                else:
+                    self.assertNotIn("--directory", command)
+
     def test_headless_and_missing_tools(self):
         with patch.object(native.sys, "platform", "linux"), patch.dict(os.environ, DISPLAY="", WAYLAND_DISPLAY=""):
             with self.assertRaises(native.NativePickerUnavailable):

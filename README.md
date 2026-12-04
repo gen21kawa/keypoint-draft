@@ -1,6 +1,6 @@
 # Keypoint Draft
 
-Draft image landmarks with a vision-language model, correct them in a local browser editor, and export training labels for SLEAP or DeepLabCut.
+Draft landmarks on images or selected video frames with a vision-language model, correct them in a local browser editor, and export training labels for SLEAP or DeepLabCut.
 
 ## Launch
 
@@ -15,6 +15,16 @@ Your default browser opens the editor. The first launch downloads Python and the
 From a source checkout, use `uv run --python 3.12 keypoint-draft`. Add `--no-browser` to print the local URL or `--port 8080` to choose a port.
 
 ![Reviewing nose and tail landmarks on a bundled mouse drawing](docs/review.png)
+
+## Choose frames from a video
+
+In Setup, choose **Open video…**, then **Browse…** to select a local recording, or paste its path and choose **Inspect**. Keypoint Draft reads the video locally, counts its frames, and remembers the count. The first scan can take time on long recordings. Common formats include MP4, MOV, MKV, AVI and WebM.
+
+- **Evenly spaced** samples across the recording. Choose how many frames you want.
+- **Exact frame numbers** accepts a comma-separated list. Frame numbering starts at 0. Use the slider or enter a number to preview a frame and add it to the list.
+- **Visually diverse** compares small RGB thumbnails from across the recording. It clusters similar-looking frames and selects examples near the cluster centers. For long videos it examines up to 512 candidates. Appearance includes the background as well as the subject.
+
+Choose **Extract frames**, then configure the keypoints and choose **Start annotation**. The source video stays on your computer. **Run model** sends only the displayed extracted frame. Reopen the same video to resume, or add more frames to its saved selection. Frame PNGs and project data are saved beside the recording in a folder ending in `.keypoint-draft-video`. A changed recording gets its own version.
 
 ## Annotate your images
 

@@ -25,11 +25,13 @@ def _locations(home):
     return locations
 
 
-def list_folders(requested=None):
+def list_folders(requested=None, *, video=False):
     home = Path.home()
     try:
         directory = Path(requested).expanduser().resolve(strict=True) if requested else home
-        folders = []
+        folders, videos = [], []
+        if video:
+            from .video import VIDEO_TYPES
         with os.scandir(directory) as entries:
             for entry in entries:
                 if entry.name.startswith("."):
@@ -37,6 +39,8 @@ def list_folders(requested=None):
                 try:
                     if entry.is_dir():
                         folders.append({"name": entry.name, "path": entry.path})
+                    elif video and Path(entry.name).suffix.lower() in VIDEO_TYPES and entry.is_file():
+                        videos.append({"name": entry.name, "path": entry.path})
                 except OSError:
                     # A child might disappear or be inaccessible while its parent is being listed.
                     continue
@@ -54,5 +58,6 @@ def list_folders(requested=None):
         "parent": str(directory.parent) if directory.parent != directory else None,
         "home": str(home),
         "folders": folders,
+        **({"videos": sorted(videos, key=lambda item: item["name"].casefold())} if video else {}),
         "locations": _locations(home),
     }

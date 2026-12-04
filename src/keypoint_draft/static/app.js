@@ -1,3 +1,4 @@
+import {setupVideoPicker} from './video.mjs';
 import {fittedScale, formatLandmarks, parseLandmarks, pixelPoint} from './geometry.mjs';
 
 const $ = id => document.getElementById(id);
@@ -27,6 +28,7 @@ const nativeWait = $('native-picker-wait');
 let currentFolder = null;
 let folderRequest = 0;
 let nativeRequest = 0;
+let pickerKind = 'folder';
 
 async function request(path, body) {
   const file = body instanceof File;
@@ -127,7 +129,8 @@ async function applyState(newState, startedRun = false) {
   $('settings').hidden = !project();
   if (project()) {
     $('image-dir').value = project().image_dir;
-    $('folder-summary').textContent = `${countText(project().frames.length)} · Project saved in ${project().project_dir}`;
+    const video = project().video_source?.path;
+    $('folder-summary').textContent = [countText(project().frames.length), video, 'Project saved in ' + project().project_dir].filter(Boolean).join(' · ');
     $('review-summary').textContent = `${countText(project().frames.length)} · ${project().counts.all} annotated · ${project().counts.reviewed} reviewed`;
   } else {
     setView('setup');
@@ -150,7 +153,7 @@ async function applyState(newState, startedRun = false) {
 function syncActions() {
   const running = !!state.job?.running;
   for (const tab of document.querySelectorAll('.nav')) tab.disabled = tab.dataset.view !== 'setup' && !project();
-  for (const id of ['open-btn', 'browse-btn', 'demo', 'save-settings', 'start-annotation', 'change-model']) $(id).disabled = running;
+  for (const id of ['open-btn', 'open-video', 'browse-btn', 'demo', 'save-settings', 'start-annotation', 'change-model']) $(id).disabled = running;
   $('run-model').disabled = running || !imageReady || !frame;
   const index = itemList().findIndex(f => f.id === frame?.id);
   $('prev').disabled = index <= 0;
@@ -308,6 +311,10 @@ async function openProject(demo, path = $('image-dir').value.trim(), previousPro
     image_dir: path, previous_project_id: previousProjectId
   });
   if (picker.open) picker.close();
+  await showOpenedProject(data, demo);
+}
+
+async function showOpenedProject(data, demo = false) {
   await applyState(data);
   fillSettings();
   dirty = false;
@@ -334,12 +341,15 @@ async function listFolders(path, focusList = false) {
   $('folder-path').value = path || '';
   folderMessage('Loading folders…');
   try {
-    const result = await request('/api/folders' + (path ? '?path=' + encodeURIComponent(path) : ''));
+    const query = new URLSearchParams();
+    if (path) query.set('path', path);
+    if (pickerKind === 'video') query.set('kind', 'video');
+    const result = await request('/api/folders' + (query.size ? '?' + query : ''));
     if (!picker.open || ticket !== folderRequest) return;
     currentFolder = result;
     $('folder-path').value = result.path;
     $('folder-up').disabled = !result.parent;
-    $('choose-folder').disabled = false;
+    $('choose-folder').disabled = pickerKind === 'video';
     const locations = $('folder-location');
     locations.length = 1;
     for (const location of result.locations) locations.add(new Option(location.name, location.path));
@@ -353,8 +363,19 @@ async function listFolders(path, focusList = false) {
       button.onclick = () => listFolders(folder.path, true);
       rows.append(button);
     }
+    const videos = result.videos || [];
+    for (const video of videos) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'video-entry';
+      button.textContent = video.name;
+      button.setAttribute('aria-label', video.name);
+      button.onclick = () => { picker.close(); void videoPicker.inspect(video.path); };
+      rows.append(button);
+    }
     $('folder-list').replaceChildren(rows);
-    folderMessage(result.folders.length ? '' : 'No subfolders here.');
+    folderMessage(result.folders.length || videos.length ? '' :
+      pickerKind === 'video' ? 'No videos or subfolders here.' : 'No subfolders here.');
     if (focusList) ($('folder-list').firstElementChild || $('choose-folder')).focus();
   } catch (error) {
     if (picker.open && ticket === folderRequest) folderMessage(error.message, true);
@@ -364,22 +385,36 @@ async function listFolders(path, focusList = false) {
 function browseFolders() {
   if (busy || state.job.running) return;
   if (nativeWait.open) nativeWait.close();
+  const video = pickerKind === 'video';
+  $('folder-title').textContent = video ? 'Choose a video file' : 'Choose an image folder';
+  $('choose-folder').hidden = video;
+  $('folder-list').setAttribute('aria-label', video ? 'Videos and subfolders' : 'Subfolders');
   picker.showModal();
-  void listFolders($('image-dir').value.trim());
+  const path = $('video-path').value;
+  const parent = path.slice(0, Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1);
+  void listFolders(video ? parent : $('image-dir').value.trim());
 }
 
-async function chooseSystemFolder() {
+async function chooseSystemPath(kind) {
   if (busy || state.job.running || nativeWait.open || picker.open) return;
+  pickerKind = kind;
+  const video = kind === 'video';
   const ticket = ++nativeRequest;
   const previousProjectId = project()?.id ?? null;
+  $('native-picker-title').textContent = video ? 'Choose a video on your computer' : 'Choose a folder on your computer';
+  $('native-picker-status').textContent = video ? 'Waiting for the system file picker…' : 'Waiting for the system folder picker…';
   nativeWait.showModal();
   try {
-    const result = await request('/api/folders/choose', {initial: $('image-dir').value.trim() || null});
+    const result = await request(video ? '/api/videos/choose' : '/api/folders/choose',
+      {initial: $(video ? 'video-path' : 'image-dir').value.trim() || null});
     // The researcher may already have dismissed the wait or switched to the in-app browser.
     if (ticket !== nativeRequest || !nativeWait.open) return;
     nativeWait.close();
     if (result.status === 'unavailable') browseFolders();
-    if (result.status === 'selected') await act(() => openProject(false, result.path, previousProjectId));
+    if (result.status === 'selected') {
+      if (video) await videoPicker.inspect(result.path);
+      else await act(() => openProject(false, result.path, previousProjectId));
+    }
   } catch (error) {
     if (ticket === nativeRequest && nativeWait.open) {
       nativeWait.close();
@@ -729,14 +764,22 @@ async function exportLabels() {
 $('open-form').addEventListener('submit', e => {
   e.preventDefault();
   if ($('image-dir').value.trim()) void act(() => openProject(false));
-  else void chooseSystemFolder();
+  else void chooseSystemPath('folder');
 });
-$('browse-btn').onclick = chooseSystemFolder;
+const videoPicker = setupVideoPicker({
+  request, project, browse: () => chooseSystemPath('video'), openProject: showOpenedProject,
+  saveCurrentSettings: async () => { if (dirty) await saveSettings(); }
+});
+$('open-video').onclick = () => videoPicker.open();
+$('browse-btn').onclick = () => chooseSystemPath('folder');
 $('browse-in-app').onclick = browseFolders;
 $('folder-up').onclick = () => { if (currentFolder?.parent) void listFolders(currentFolder.parent, true); };
 $('folder-location').onchange = () => { void listFolders($('folder-location').value, true); };
 $('folder-path-form').onsubmit = e => { e.preventDefault(); void listFolders($('folder-path').value.trim(), true); };
-$('folder-path').oninput = () => { $('choose-folder').disabled = $('folder-path').value !== currentFolder?.path; };
+$('folder-path').oninput = () => {
+  ++folderRequest;
+  $('choose-folder').disabled = pickerKind === 'video' || $('folder-path').value !== currentFolder?.path;
+};
 $('cancel-folder').onclick = () => picker.close();
 picker.addEventListener('cancel', event => { if ($('cancel-folder').disabled) event.preventDefault(); });
 $('choose-folder').onclick = () => act(chooseFolder);
