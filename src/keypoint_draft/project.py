@@ -284,6 +284,24 @@ class Project:
         saved = self._saved(db, row["id"], config["target"])
         return bool(saved and saved["recipe"] == model_recipe(config))
 
+    def batch_plan(self, expected_config, *, check_sources=False):
+        """Snapshot active frame IDs and which still need the selected model draft."""
+        with self.transaction() as db:
+            config = self.config(db)
+            if signature(config) != expected_config:
+                raise Conflict("The annotation settings changed. Preview Run all again.")
+            recipe = model_recipe(config)
+            frames, pending = [], []
+            for row in db.execute("""SELECT f.id, f.name, f.stamp, l.recipe
+                    FROM frames f LEFT JOIN frame_labels l ON l.frame_id=f.id AND l.target=?
+                    WHERE f.active ORDER BY f.name""", (config["target"],)):
+                if check_sources:
+                    self.source(row)
+                frames.append(row["id"])
+                if row["recipe"] != recipe:
+                    pending.append(row["id"])
+            return config, frames, pending
+
     def _points(self, db, frame_id, config, saved):
         draft = json.loads(saved["draft"]) if saved and saved["draft"] else None
         known = draft["instances"][0]["keypoints"].copy() if draft else {}

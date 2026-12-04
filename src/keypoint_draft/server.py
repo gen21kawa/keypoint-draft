@@ -9,6 +9,7 @@ from threading import Lock, RLock, Thread
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+from filelock import FileLock, Timeout
 from flask import Flask, jsonify, request, send_file
 from PIL import Image
 
@@ -32,7 +33,10 @@ def create_app(*, demo_dir=None):
     project = None
     keys = {}
     catalog = ModelCatalog()
-    job = {"running": False, "done": 0, "total": 0, "error": None, "frame_id": None, "mode": None}
+    idle_job = {"running": False, "done": 0, "total": 0, "error": None, "frame_id": None,
+                "mode": None, "id": None, "stopping": False, "stopped": False}
+    job = dict(idle_job)
+    batch_preview = None
 
     @app.before_request
     def local_requests():
@@ -203,6 +207,8 @@ def create_app(*, demo_dir=None):
         elif method == "diverse":
             from .video_selection import diverse_indices
             indices = diverse_indices(source["path"], source["total_frames"], data.get("count"))
+        elif method == "all":
+            indices = list(range(source["total_frames"]))
         else:
             raise ValueError("Choose how to select video frames.")
         folder = extract_video(source["path"], source["source_id"], indices)
@@ -211,7 +217,7 @@ def create_app(*, demo_dir=None):
             if project is not previous:
                 raise Conflict("The active project changed. Reopen the video to use its saved selection.")
             project = Project(folder)
-            job.update(done=0, total=0, error=None, frame_id=None, mode=None)
+            job.update(idle_job)
             return jsonify(state())
 
     @app.post("/api/open")
@@ -230,7 +236,7 @@ def create_app(*, demo_dir=None):
                     project = open_demo(demo_home)
                 else:
                     project = Project(path)
-            job.update(done=0, total=0, error=None, frame_id=None, mode=None)
+            job.update(idle_job)
             return jsonify(state())
 
     @app.post("/api/settings")
@@ -273,7 +279,7 @@ def create_app(*, demo_dir=None):
         with lock:
             return jsonify(selected(data.get("project_id")).edit(frame_id, data))
 
-    def worker(active, config, frame_id, start_revision, key):
+    def annotate_frame(active, config, frame_id, key, start_revision):
         run_id = uuid4().hex
 
         def begin_cost():
@@ -282,29 +288,38 @@ def create_app(*, demo_dir=None):
         def record_cost(receipt):
             active.record_cost(run_id, frame_id, config["provider"], config["model"], receipt)
 
+        with active.transaction() as db:
+            if active.config(db) != config:
+                raise Conflict("The settings changed in another editor. Select the model again.")
+            row = active.row(db, frame_id)
+            path = active.source(row)
+            cached = active.model_current(db, row, config)
+        record = None
+        if cached:
+            if start_revision is None:  # The batch leaves matching frames and their reviews intact.
+                return
+            record_cost({"kind": "cached", "usd": "0"})
+        else:
+            engine = Annotator(provider=config["provider"], model=config["model"], reasoning_effort=config["effort"],
+                               api_key=key, cache_dir=active.directory / "cache")
+            definitions = {p["name"]: p["definition"] for p in config["keypoints"]}
+            labels = engine.annotate([path], animal=config["target"], keypoints=definitions,
+                                     instructions=config["prompt"], image_root=active.root,
+                                     estimate_occluded=config.get("estimate_occluded", False),
+                                     on_send=begin_cost, on_cost=record_cost)
+            record = labels.records[0]
+        active.submit(frame_id, record, config, replace_edits_through=start_revision)
+
+    def worker(active, config, frames, key, start_revision, project_lock):
         try:
-            recipe = signature(config)
-            with active.transaction() as db:
-                if signature(active.config(db)) != recipe:
-                    raise Conflict("The settings changed in another editor. Select the model again.")
-                row = active.row(db, frame_id)
-                path = active.source(row)
-                cached = active.model_current(db, row, config)
-            record = None
-            if cached:
-                record_cost({"kind": "cached", "usd": "0"})
-            else:
-                engine = Annotator(provider=config["provider"], model=config["model"], reasoning_effort=config["effort"],
-                                   api_key=key, cache_dir=active.directory / "cache")
-                definitions = {p["name"]: p["definition"] for p in config["keypoints"]}
-                labels = engine.annotate([path], animal=config["target"], keypoints=definitions,
-                                         instructions=config["prompt"], image_root=active.root,
-                                         estimate_occluded=config.get("estimate_occluded", False),
-                                         on_send=begin_cost, on_cost=record_cost)
-                record = labels.records[0]
-            active.submit(frame_id, record, config, replace_edits_through=start_revision)
-            with lock:
-                job["done"] = 1
+            for frame_id in frames:
+                with lock:
+                    if job["stopping"]:
+                        break
+                    job["frame_id"] = frame_id
+                annotate_frame(active, config, frame_id, key, start_revision)
+                with lock:
+                    job["done"] += 1
         except Exception as error:
             # Worker failures are returned to the initiating editor without logging request payloads.
             message = str(error) or type(error).__name__
@@ -314,7 +329,30 @@ def create_app(*, demo_dir=None):
                 job["error"] = message
         finally:
             with lock:
-                job["running"] = False
+                job.update(running=False, stopped=job["stopping"] and job["done"] < job["total"] and not job["error"],
+                           stopping=False)
+                project_lock.release()
+
+    def start_job(active, config, frames, mode, start_revision=None):
+        """Called under the app lock. A second server may also have this project open."""
+        if not frames:
+            job.update(idle_job, mode=mode, id=uuid4().hex)
+            return jsonify(state())
+        project_lock = FileLock(active.directory / "annotation.lock", thread_local=False)
+        try:
+            project_lock.acquire(timeout=0)
+        except Timeout:
+            raise Conflict("Another editor is running the model on this project.") from None
+        job.update(idle_job, running=True, total=len(frames), frame_id=frames[0], mode=mode, id=uuid4().hex)
+        thread = Thread(target=worker, args=(active, config, frames, keys.get(config["provider"]),
+                                             start_revision, project_lock), name="keypoint-draft-annotation", daemon=True)
+        try:
+            thread.start()
+        except RuntimeError:
+            project_lock.release()
+            job.update(idle_job)
+            raise
+        return jsonify(state())
 
     @app.post("/api/run")
     def run():
@@ -334,9 +372,48 @@ def create_app(*, demo_dir=None):
                 config = active.config(db)
                 if data.get("config_id") != signature(config):
                     raise Conflict("The annotation settings changed. Reload them before running the model.")
-            job.update(running=True, total=1, done=0, error=None, frame_id=frame_id, mode="one")
-            Thread(target=worker, args=(active, config, frame_id, start_revision, keys.get(config["provider"])),
-                   name="keypoint-draft-annotation", daemon=True).start()
+            return start_job(active, config, [frame_id], "one", start_revision)
+
+    @app.post("/api/run-all/preview")
+    def preview_all():
+        nonlocal batch_preview
+        data = payload()
+        with lock:
+            idle()
+            active = selected(data.get("project_id"))
+            config_id = data.get("config_id")
+            _, frames, pending = active.batch_plan(config_id)
+            token = uuid4().hex
+            batch_preview = (token, active.id, config_id, frames, pending)
+            return jsonify(total=len(frames), pending=len(pending), current=len(frames) - len(pending), token=token)
+
+    @app.post("/api/run-all")
+    def run_all():
+        nonlocal batch_preview
+        data = payload()
+        with lock:
+            idle()
+            active = selected(data.get("project_id"))
+            config_id, token = data.get("config_id"), data.get("token")
+            if not token:
+                raise ValueError("Preview the batch before starting Run all.")
+            if batch_preview is None or batch_preview[:3] != (token, active.id, config_id):
+                raise Conflict("This batch preview is out of date. Preview Run all again.")
+            config, frames, pending = active.batch_plan(config_id, check_sources=True)
+            if batch_preview[3:] != (frames, pending):
+                raise Conflict("The batch frame list changed. Preview Run all again.")
+            batch_preview = None
+            return start_job(active, config, pending, "all")
+
+    @app.post("/api/run-all/stop")
+    def stop_all():
+        data = payload()
+        with lock:
+            selected(data.get("project_id"))
+            if job["mode"] != "all" or job["id"] != data.get("job_id"):
+                raise Conflict("This batch is no longer active.")
+            if job["running"]:
+                job["stopping"] = True
             return jsonify(state())
 
     @app.post("/api/export")
