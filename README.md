@@ -7,7 +7,7 @@ Draft landmarks on images or selected video frames with a vision-language model,
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/) once, then run this command on macOS, Windows, or Linux:
 
 ```sh
-uvx --python 3.12 --from https://github.com/gen21kawa/keypoint-draft/archive/refs/tags/v0.6.0.zip keypoint-draft
+uvx --python 3.12 --from https://github.com/gen21kawa/keypoint-draft/archive/refs/tags/v0.7.0.zip keypoint-draft
 ```
 
 Your default browser opens the editor. The first launch downloads Python and the required libraries. Choose **Try demo** to review four mouse drawings and export labels without an API key. Keep the terminal open while working. Press Ctrl+C there to exit.
@@ -38,7 +38,7 @@ Choose **Extract frames**, then configure the keypoints and choose **Start annot
    **Estimate occluded keypoints** is off by default. Turn it on to let the model estimate an in-frame landmark from visible anatomy. The editor labels such points **Estimated**. Out-of-view landmarks and hidden landmarks the model cannot locate stay empty.
 4. Choose **Start annotation** to open the editor locally. Place landmarks by hand or click **Run model** on the displayed frame. Run model updates points you already placed when it has a valid position for them. A missing prediction leaves your placement intact. Edits you make during a run take precedence. Repeating a single-frame run with matching settings reapplies the saved prediction without another API call. Use **Change model** to return to Setup, then **Start annotation** to resume the same frame.
    Choose **Run all…** to process every image in the folder or every extracted frame of a video, including frames outside the current review filter. The preview shows the model, the number of matching saved predictions, and the maximum number of API requests. Confirm to start. Run all keeps manual corrections and saves each new prediction for review. You can stop after the current frame. If a run stops or encounters an error, choose **Run all…** again to pick up the remaining frames.
-5. In **Annotation**, drag a point, select a landmark and click to place it, or choose **Mark invisible**. Zoom in for precision. Use the arrow keys to move between frames and A to accept and advance. The missing-point filter helps you find frames that need attention.
+5. In **Annotation**, select a landmark and click the image to place it, or drag its marker to adjust it. Use **Show skeleton** to toggle the connecting lines. The left and right arrow keys move between frames, and **A** accepts the frame and advances. The missing-point filter helps you find frames that need attention.
 6. In **Export**, choose all annotated frames or reviewed frames only. The displayed count is the number of frames that will be written. Choose SLEAP or DeepLabCut and use the resulting local path to open your labels.
 
 | Provider | Environment variable |
@@ -51,6 +51,19 @@ Choose **Extract frames**, then configure the keypoints and choose **Start annot
 The editor runs on the loopback interface. A key entered in the browser is held in memory for the local session. Project data and exports are stored beside the input folder under `<folder>.keypoint-draft/`. Reopen the same image folder to resume your project. Human corrections and model predictions are saved separately for each target. Switching models keeps existing annotations available for review and export.
 
 The menu uses the provider's account listing where available. OpenAI and Gemini omit some capability metadata, so the editor also uses documented model families to identify compatible models. For Gemini, the editor uses dated snapshots and Google's published release dates when available. [OpenAI model catalog](https://developers.openai.com/api/docs/models) · [Gemini release notes](https://ai.google.dev/gemini-api/docs/changelog) · [Claude Models API](https://platform.claude.com/docs/en/api/models/list) · [OpenRouter Models API](https://openrouter.ai/docs/api/api-reference/models/get-models)
+
+## Image editor controls
+
+| To | In the annotation editor |
+| --- | --- |
+| Show or hide connections | Toggle **Show skeleton** below the image. It applies across frames. Saved skeletons and exports keep all connections. |
+| Zoom at a spot | Move the pointer over it and scroll up or down. For a placed landmark, select it and use **+** or **−**. |
+| Zoom to a region | Hold **Alt** (**Option** on Mac) and drag a box over the image. Alt/Option-double-click to zoom out one step. **Fit** brings the entire image back into view. |
+| Pan while zoomed | Drag the image background. Turn on **Pan** to drag from anywhere, including over a landmark. |
+| Remove a placed point | Right-click its marker or its keypoint row, or select it and press **Delete** or **Backspace**. The saved coordinates become missing for that frame. |
+| Restore a removed point | Select its row and click **Restore point**, or right-click the row or the original location again. The previous position is available after reopening the project. |
+
+The wheel, pan, region zoom, and right-click visibility gestures follow the [SLEAP mouse controls](https://docs.sleap.ai/latest/learnings/gui/#mouse-controls).
 
 ## Reuse an annotation setup
 
