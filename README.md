@@ -6,7 +6,7 @@ Label landmarks such as a mouse’s nose, ears, or paws in photos and video fram
 
 ## Open the app for the first time
 
-**1. Install the launcher once.** The launcher is called **uv**. It downloads the right version of Python and the packages the app needs. Open **Terminal** on Mac or Linux, or **PowerShell** on Windows. Copy the line for your computer, paste it, and press **Enter**. [Official uv installation guide](https://docs.astral.sh/uv/getting-started/installation/)
+**1. Install the launcher once.** The launcher is called **uv**. It sets up Python 3.12 and the app’s libraries in a separate environment for you. You can skip installing Python, creating a Conda environment, or setting up a GPU. Open **Terminal** on Mac or Linux, or **PowerShell** on Windows. Copy the line for your computer, paste it, and press **Enter**. [Official uv installation guide](https://docs.astral.sh/uv/getting-started/installation/)
 
 Mac or Linux:
 
@@ -29,13 +29,47 @@ gh auth login --hostname github.com --git-protocol https --web
 gh auth setup-git
 ```
 
-**3. Open Keypoint Draft.** Paste this command into Terminal or PowerShell from any folder. The launcher fetches the app and opens the editor in your browser.
+**3. Open Keypoint Draft.** For the demo or manual labeling, go straight to the command below. To use a model, you can paste your provider’s API key into the editor later. If you prefer to set the key in your terminal, follow [Set an API key before launch](#set-an-api-key-before-launch) first. From any folder, run:
 
 ```sh
 uvx --python 3.12 --from "git+https://github.com/gen21kawa/keypoint-draft.git@v0.8.0" keypoint-draft
 ```
 
-Keep the terminal open while you work. If the browser doesn’t open automatically, copy the address starting with `http://127.0.0.1` from the terminal into your browser. **Next time, just run the command in step 3.**
+Keep the terminal open while you work. If the browser doesn’t open automatically, copy the address starting with `http://127.0.0.1` from the terminal into your browser. Use the same launch command next time.
+
+### Set an API key before launch
+
+An **environment variable** is a named setting that a terminal passes to the apps it starts. Use this option if you want Keypoint Draft to pick up your key automatically. You only need a key for the provider you choose.
+
+| Provider | Name to use |
+| --- | --- |
+| Google Gemini | `GEMINI_API_KEY` |
+| OpenAI | `OPENAI_API_KEY` |
+| Anthropic Claude | `ANTHROPIC_API_KEY` |
+| OpenRouter | `OPENROUTER_API_KEY` |
+
+<details>
+<summary>Set a key in Terminal (Mac or Linux) or PowerShell (Windows)</summary>
+
+These examples use Gemini. For another provider, replace `GEMINI_API_KEY` with its name from the table. Run the line for your computer, then paste the key **when prompted** and press **Enter**.
+
+**Mac or Linux (Zsh or Bash)**
+
+```sh
+printf 'Paste your API key and press Enter: '; IFS= read -rs GEMINI_API_KEY && export GEMINI_API_KEY; printf '\n'
+```
+
+**Windows (PowerShell)**
+
+```powershell
+$env:GEMINI_API_KEY = [System.Net.NetworkCredential]::new('', (Read-Host 'Paste your API key and press Enter' -AsSecureString)).Password
+```
+
+Run the **step 3 launch command in that same terminal window**. In **Setup → Model connection**, select the matching provider, leave **API key** blank, and click **Refresh models**. The setting lasts until you close that terminal.
+
+**Already had the editor open?** Launch it from the terminal where you set the key and use the browser tab it opens. An earlier editor session keeps its original settings. [Check whether your terminal has the key](docs/reference.md#check-an-api-key-environment-variable).
+
+</details>
 
 ## Try it with one mouse
 

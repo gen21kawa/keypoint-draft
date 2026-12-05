@@ -14,14 +14,25 @@ Your default browser opens the editor. The first launch downloads Python and the
 
 From a source checkout, use `uv run --python 3.12 keypoint-draft`. Add `--no-browser` to print the local URL or `--port 8080` to choose a port.
 
-## Model settings
+## Check an API key environment variable
 
-| Provider | Environment variable |
-| --- | --- |
-| OpenAI | `OPENAI_API_KEY` |
-| Google Gemini | `GEMINI_API_KEY` |
-| Anthropic Claude | `ANTHROPIC_API_KEY` |
-| OpenRouter | `OPENROUTER_API_KEY` |
+If the editor asks for a key you thought you had set, run this check in the terminal you use to launch the app. It prints only **Key found** or **Key missing**. For another provider, substitute its [environment variable name](../README.md#set-an-api-key-before-launch).
+
+**Mac or Linux (Zsh or Bash)**
+
+```sh
+printenv GEMINI_API_KEY | grep -q '[^[:space:]]' && echo 'Key found' || echo 'Key missing'
+```
+
+**Windows (PowerShell)**
+
+```powershell
+if ([string]::IsNullOrWhiteSpace($env:GEMINI_API_KEY)) { 'Key missing' } else { 'Key found' }
+```
+
+**Key missing:** follow the [key setup instructions](../README.md#set-an-api-key-before-launch). **Key found:** launch the app from this terminal, select the matching provider, and click **Refresh models** to check access to its model list. An already running app picks up a changed terminal setting when you restart it.
+
+## Model settings
 
 The editor runs on the loopback interface. A key entered in the browser is held in memory for the local session. Project data and exports are stored beside the input folder under `<folder>.keypoint-draft/`. Reopen the same image folder to resume your project. Human corrections and model predictions are saved separately for each target. Switching models keeps existing annotations available for review and export.
 
