@@ -1,103 +1,82 @@
 # Keypoint Draft
 
-Draft landmarks on images or selected video frames with a vision-language model, correct them in a local browser editor, and export training labels for SLEAP or DeepLabCut.
+Label landmarks such as a mouse’s nose, ears, or paws in photos and video frames. An AI model can place the first set of points. You can drag them into position, then open the labels in SLEAP or DeepLabCut for training.
 
-## Launch
+**New here? Start with the mouse demo.** It comes with four labeled drawings you can edit for free. You only need an AI provider account when you want a model to label your own images.
 
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/) once. With GitHub read access to this repository and Git HTTPS authentication configured, run the following command on macOS, Windows, or Linux. [uv Git authentication](https://docs.astral.sh/uv/concepts/authentication/git/)
+## Open the app for the first time
+
+**1. Download Keypoint Draft.** Sign in to GitHub and download the [v0.8.0 ZIP file](https://github.com/gen21kawa/keypoint-draft/archive/refs/tags/v0.8.0.zip) in your browser. If GitHub shows “404”, ask the person who shared the app to grant your GitHub account access to the private repository. Double-click the ZIP on Mac, or right-click and choose **Extract All** on Windows. On Linux, use your file manager’s **Extract Here** action. Keep the extracted folder somewhere easy to find.
+
+**2. Install the launcher once.** The launcher is called **uv**. It downloads the right version of Python and the packages the app needs. Open **Terminal** on Mac or Linux, or **PowerShell** on Windows. Copy the line for your computer, paste it, and press **Enter**. [Official uv installation guide](https://docs.astral.sh/uv/getting-started/installation/)
+
+Mac or Linux:
 
 ```sh
-uvx --python 3.12 --from "git+https://github.com/gen21kawa/keypoint-draft.git@v0.8.0" keypoint-draft
+curl -LsSf https://astral.sh/uv/install.sh | sh
 ```
 
-Your default browser opens the editor. The first launch downloads Python and the required libraries. Choose **Try demo** to review four mouse drawings and export labels without an API key. Keep the terminal open while working. Press Ctrl+C there to exit.
+Windows:
 
-From a source checkout, use `uv run --python 3.12 keypoint-draft`. Add `--no-browser` to print the local URL or `--port 8080` to choose a port.
+```powershell
+winget install --id=astral-sh.uv -e
+```
 
-![The offline demo with nose and tail landmarks colored by simulated confidence, and each score listed beside the image](docs/review.png)
+**3. Launch Keypoint Draft.** Open a **new terminal window in the extracted folder** (the one containing `README.md` and `pyproject.toml`). On Mac, right-click the folder in Finder and choose **Services → New Terminal at Folder**. On Windows or Linux, open the folder, right-click an empty area, and choose **Open in Terminal** if available. You can also open a fresh terminal, type `cd ` (include the space), drag the extracted folder into the window, and press **Enter**. Paste this line and press **Enter**:
 
-## Choose frames from a video
+```sh
+uv run --python 3.12 keypoint-draft
+```
 
-In Setup, choose **Open video…**, then **Browse…** to select a local recording, or paste its path and choose **Inspect**. Keypoint Draft reads the video locally, counts its frames, and remembers the count. The first scan can take time on long recordings. Common formats include MP4, MOV, MKV, AVI and WebM.
+Wait for the editor to open in your browser. If it doesn’t open automatically, copy the address starting with `http://127.0.0.1` from the terminal into your browser. Keep the terminal open while you work. Next time, repeat just step 3. If you already use Git and uv, you can also [launch directly from GitHub with one command](docs/reference.md#launch-from-git-or-a-local-copy).
 
-- **Evenly spaced** samples across the recording. Choose how many frames you want.
-- **Exact frame numbers** accepts a comma-separated list. Frame numbering starts at 0. Use the slider or enter a number to preview a frame and add it to the list.
-- **Visually diverse** compares small RGB thumbnails from across the recording. It clusters similar-looking frames and selects examples near the cluster centers. For long videos it examines up to 512 candidates. Appearance includes the background as well as the subject.
-- **All frames** extracts the entire recording as local frame images.
+## Try it with one mouse
 
-Choose **Extract frames**, then configure the keypoints and choose **Start annotation**. The source video stays on your computer. **Run model** sends only the displayed extracted frame. Reopen the same video to resume, or add more frames to its saved selection. Frame PNGs and project data are saved beside the recording in a folder ending in `.keypoint-draft-video`. A changed recording gets its own version.
+1. Click **Try demo**. You’ll see a mouse with points on its nose and tail.
+2. Drag the nose marker a little. Your edit saves automatically. To practice placing a missing point, select its name in the **Keypoints** list, then click its location on the image.
+3. Click **Accept & next** to mark this frame as reviewed and move on.
+4. To try an export, open **Export**, choose **Reviewed frames only**, select **SLEAP**, and click **Export labels**. The app shows where it saved your labeled file.
 
-## Annotate your images
+![Mouse demo in the annotation editor, with editable landmarks on the image and their names in the panel on the right](docs/review.png)
 
-1. Click **Open folder** and select the directory containing your still images in your Mac, Windows, or Linux system folder chooser. **Browse…** lets you select another folder. On Linux, the editor uses Zenity or KDialog when available. The in-app chooser also works on systems without a desktop dialog. You can always paste a path and press Enter. Use one named target per frame, for example the white mouse in a cage with two mice. Supply single-frame images saved in their display orientation. Subfolders can contain images with the same filename.
-2. Describe the target and give annotation instructions such as “Use the animal’s own left and right.” Type the instructions or choose **Load prompt file…** beside **Annotation prompt**. Select a UTF-8 `.txt` or `.json` file up to 1 MiB. JSON accepts a string or an object such as `{"prompt": "Annotate the white mouse."}`. You can edit the imported text and save it with **Save settings** or **Start annotation**. Reopening the project restores the saved text even if you move the prompt file.
-   Enter one keypoint per line. A definition after a colon can distinguish sites such as `left_ear: center of the anatomical left ear base`.
-   You can also choose **Import skeleton…** and open a SLEAP skeleton (JSON or YAML), a small SLEAP labels file (`.slp`), or a DeepLabCut project’s `config.yaml`. The editor imports the landmark order and body connections from one skeleton. Review or edit the names and definitions before starting. Connections appear between placed points and are included in both exports. The file limit is 2 MiB for JSON/YAML and 32 MiB for SLP. For larger labels files, export the skeleton separately from SLEAP.
-3. Choose a provider. Setup loads its catalog of compatible vision models, newest first using the published creation or release date. Undated entries appear last. OpenAI, Gemini, and Claude need an API key to list models for your account. OpenRouter also offers a public list. To refresh with your account, paste a key in the masked field and click **Refresh models**, or set the environment variable before launching. Bundled choices are available offline. You can always select **Custom model…** and type an exact ID. Catalog lookups request model metadata only.
-   Select a reasoning effort or keep the provider default. Changing or refreshing the list preserves your selected model.
-   **Estimate occluded keypoints** is off by default. Turn it on to let the model estimate an in-frame landmark from visible anatomy. The editor labels such points **Estimated**. Out-of-view landmarks and hidden landmarks the model cannot locate stay empty.
-   Turn on **Report confidence** to ask the model how certain it is about each landmark’s position, from 0 to 1. The setting applies the next time you choose **Run model** or confirm **Run all…**. The editor colors scored points from dark purple (low) through teal to yellow (high) and shows the numeric score beside each name. Gray means there is no score for the displayed position. Moving a point by hand clears its model score. These are the model’s own estimates, so use them as a guide when reviewing an image.
-4. Choose **Start annotation** to open the editor locally. Place landmarks by hand or click **Run model** on the displayed frame. Run model updates points you already placed when it has a valid position for them. A missing prediction leaves your placement intact. Edits you make during a run take precedence. Repeating a single-frame run with matching settings reapplies the saved prediction without another API call. Use **Change model** to return to Setup, then **Start annotation** to resume the same frame.
-   Choose **Run all…** to process every image in the folder or every extracted frame of a video, including frames outside the current review filter. The preview shows the model, the number of matching saved predictions, and the maximum number of API requests. Confirm to start. Run all keeps manual corrections and saves each new prediction for review. You can stop after the current frame. If a run stops or encounters an error, choose **Run all…** again to pick up the remaining frames.
-5. In **Annotation**, select a landmark and click the image to place it, or drag its marker to adjust it. Use **Show skeleton** to toggle the connecting lines. The left and right arrow keys move between frames, and **A** accepts the frame and advances. The missing-point filter helps you find frames that need attention.
-6. In **Export**, choose all annotated frames or reviewed frames only. The displayed count is the number of frames that will be written. Choose SLEAP or DeepLabCut and use the resulting local path to open your labels.
+## Label your own images or video
 
-| Provider | Environment variable |
+**Choose what to label.** In **Setup**, click **Open folder** for a folder of photos. For a recording, click **Open video… → Browse…** and select the file. Choose **Evenly spaced** and enter a small number such as `5` to try frames from across the recording. Click **Extract frames**. You can also pick exact frame numbers (starting at 0), visually diverse frames, or every frame. Video selection happens on your computer.
+
+**Describe the landmarks.** Choose one subject per image. Under **Annotation prompt**, write what you would tell another person doing the labeling. For example, “Label the white mouse. Use the mouse’s own left and right.” In **Keypoints**, enter one name per line. Add a short definition if the location needs explaining:
+
+```text
+nose: tip of the snout
+left_ear: center of the mouse’s left ear base
+right_ear: center of the mouse’s right ear base
+```
+
+If your lab gave you instructions in a text file or a Keypoint Draft JSON template, click **Load prompt file…**. If you already have a SLEAP skeleton or DeepLabCut project, use **Import skeleton…** to load landmark names and connections.
+
+**Try the model on one image.** Under **Model connection**, choose OpenAI, Gemini, Claude, or OpenRouter. Paste your provider’s API key into **API key**. This is the private code that gives the app access to your provider account. For Gemini, you can get one from [Google AI Studio](https://aistudio.google.com/api-keys). Click **Refresh models**, choose a **Vision model**, and leave **Reasoning effort** at the provider default if you’re unsure. The app keeps the pasted key for this session.
+
+Click **Start annotation** to open the editor. You can label by hand immediately. Click **Run model** when you want the provider to label the displayed frame. Review the result before running more. The editor shows the latest cost and project total when pricing is available. Running the model again on a frame can replace hand-placed points with its predictions.
+
+**Run more when you’re ready.** Click **Run all…** to see how many images the batch will process and the maximum number of API requests. Confirm to start. This covers the folder or the frames you extracted from the video. A batch preserves manual corrections and saves each finished frame. If the connection drops, use **Run all…** again with the same settings to continue from the remaining frames.
+
+## Review, save, and export
+
+| What you want to do | How to do it |
 | --- | --- |
-| OpenAI | `OPENAI_API_KEY` |
-| Google Gemini | `GEMINI_API_KEY` |
-| Anthropic Claude | `ANTHROPIC_API_KEY` |
-| OpenRouter | `OPENROUTER_API_KEY` |
+| Zoom in on a feature | Point at it and scroll. Drag the background to pan. Click **Fit** to see the whole image again. |
+| Remove or restore one point | Right-click the point, or select its name and press **Delete**. Choose **Restore point** to bring back its previous position. |
+| Show or hide connecting lines | Toggle **Show skeleton** below the image when your project has connections. |
+| Find uncertain placements | Enable **Report confidence** in Setup before a model run. Purple indicates a low model score and yellow a high one. The list shows each score. Hand-edited positions appear gray. |
+| Handle hidden landmarks | Leave **Estimate occluded keypoints** off to keep hidden points empty. Turn it on to allow estimates from visible anatomy. |
+| Mark a frame as reviewed | Press **A** or click **Accept & next**. |
 
-The editor runs on the loopback interface. A key entered in the browser is held in memory for the local session. Project data and exports are stored beside the input folder under `<folder>.keypoint-draft/`. Reopen the same image folder to resume your project. Human corrections and model predictions are saved separately for each target. Switching models keeps existing annotations available for review and export.
+**Come back later.** Edits save automatically beside your original images or video. Keep the source and the project folder together. Press **Ctrl+C** in the terminal to close the app. To continue, launch it again and reopen the same image folder or video.
 
-The menu uses the provider's account listing where available. OpenAI and Gemini omit some capability metadata, so the editor also uses documented model families to identify compatible models. For Gemini, the editor uses dated snapshots and Google's published release dates when available. [OpenAI model catalog](https://developers.openai.com/api/docs/models) · [Gemini release notes](https://ai.google.dev/gemini-api/docs/changelog) · [Claude Models API](https://platform.claude.com/docs/en/api/models/list) · [OpenRouter Models API](https://openrouter.ai/docs/api/api-reference/models/get-models)
+**Take your labels into training.** Open **Export**, choose all annotated frames or reviewed frames only, check the count, and click **Export labels** for your chosen format.
 
-## Image editor controls
+- **SLEAP:** Open the exported `.slp` file. It contains the labeled images and editable points.
+- **DeepLabCut:** Open the exported project’s `config.yaml`. Keep the labeled images and coordinate files together in the exported folder. For video projects, keep the original video available.
 
-| To | In the annotation editor |
-| --- | --- |
-| Show or hide connections | Toggle **Show skeleton** below the image. It applies across frames. Saved skeletons and exports keep all connections. |
-| Zoom at a spot | Move the pointer over it and scroll up or down. For a placed landmark, select it and use **+** or **−**. |
-| Zoom to a region | Hold **Alt** (**Option** on Mac) and drag a box over the image. Alt/Option-double-click to zoom out one step. **Fit** brings the entire image back into view. |
-| Pan while zoomed | Drag the image background. Turn on **Pan** to drag from anywhere, including over a landmark. |
-| Remove a placed point | Right-click its marker or its keypoint row, or select it and press **Delete** or **Backspace**. The saved coordinates become missing for that frame. |
-| Restore a removed point | Select its row and click **Restore point**, or right-click the row or the original location again. The previous position is available after reopening the project. |
+For additional shortcuts, reusable templates, API key environment variables, cost calculations, export formats, and developer tests, see the [reference guide](docs/reference.md).
 
-The wheel, pan, region zoom, and right-click visibility gestures follow the [SLEAP mouse controls](https://docs.sleap.ai/latest/learnings/gui/#mouse-controls).
-
-## Reuse an annotation setup
-
-Download the example beside **Setup → Annotation prompt**. Edit the target, instructions, ordered keypoint names and definitions, and `estimate_occluded`. Set `report_confidence` to `true` to request scores. Templates that omit this field keep the checkbox’s current setting. Keep `"keypoint_draft_template": 1` so Keypoint Draft recognizes the file as a complete template. Choose **Load prompt file…**, then **Start annotation** to use the settings. [Example template](src/keypoint_draft/static/prompt-template.json)
-
-Use the prompt for camera orientation, subject identification, and anatomical cues. List each landmark in `keypoints` so the model has a named entry to return. The editor supplies the frame ID, image dimensions, coordinate system, visibility rules, and response format on every run.
-
-## Annotation costs
-
-After each model request, including during **Run all**, the editor shows the latest cost in USD alongside the frame and model. **Project total** adds the costs across frames and models for that image folder or video project. It is saved locally and available when you reopen the project. Reapplying a saved prediction and running the offline demo each cost $0.
-
-OpenRouter supplies a charge in its response. If you bring your own provider key through OpenRouter, the editor combines its fee with the reported upstream inference cost when both are available. Direct OpenAI, Gemini, and Claude requests use token counts and published standard API rates to estimate cost. Account discounts, free tiers, and credits can change what you pay. [OpenRouter usage accounting](https://openrouter.ai/docs/cookbook/administration/usage-accounting) · [OpenAI pricing](https://developers.openai.com/api/docs/pricing) · [Gemini pricing](https://ai.google.dev/gemini-api/docs/pricing) · [Claude pricing](https://platform.claude.com/docs/en/about-claude/pricing)
-
-The total includes priced requests even when the model returned an incomplete annotation. If usage or pricing is unavailable, the editor flags the unpriced run and shows a subtotal for the known costs. Projects created before cost tracking show totals from the upgrade onward.
-
-## Export compatibility
-
-- **SLEAP** writes editable user instances with embedded image pixels to a portable `.slp` file. For a video project, labeled frames share one video and retain their original frame numbers. The labeled pixels stay available after moving the .slp away from the source.
-- **DeepLabCut** writes `config.yaml`, original-size PNGs, matching CSV and HDF5 label tables, and a reference to the original movie for a video project. Keep that movie available. Image-folder projects include lossless videos grouping stills by image size. `frame-map.csv` maps each exported frame to its source. Open the config in DeepLabCut. If you move the project, update its project and video paths in the config.
-- Coordinates are floating-point pixel centers measured from the original image’s top-left corner. Missing landmarks are exported with NaN coordinates. SLEAP saves estimated coordinates with visibility set to false. DeepLabCut saves the coordinates in its x/y label table, which has no separate visibility field.
-
-## Development checks
-
-```sh
-uv run --python 3.12 python -m unittest discover -s tests -v
-```
-
-For browser coordinate, keypoint parsing, prompt import, and cost display checks, run `node --test tests/geometry.test.mjs tests/prompt.test.mjs tests/costs.test.mjs`. The offline provider tests use simulated API responses. The export tests read back the written image pixels, coordinates and missing values. The following command also exercises the downstream application readers and training-data generators in an isolated environment:
-
-```sh
-uv run --isolated --python 3.12 --with deeplabcut==3.0.3 --with sleap==1.6.6 --with sleap-nn==0.3.5 python -m unittest discover -s tests -p test_exports.py -v
-```
-
-For the optional browser release check, install Playwright in the test environment and run `playwright install chromium`. Set `KEYPOINT_DRAFT_BROWSER_TEST=1` and run the unittest command above. The test drives the browser, restarts the app, and reads back the corrected landmarks from both export formats.
-
-The package and original mouse drawings are distributed under the [MIT license](LICENSE).
+[MIT license](LICENSE)
