@@ -6,9 +6,7 @@ Label landmarks such as a mouse’s nose, ears, or paws in photos and video fram
 
 ## Open the app for the first time
 
-**1. Download Keypoint Draft.** Sign in to GitHub and download the [v0.8.0 ZIP file](https://github.com/gen21kawa/keypoint-draft/archive/refs/tags/v0.8.0.zip) in your browser. If GitHub shows “404”, ask the person who shared the app to grant your GitHub account access to the private repository. Double-click the ZIP on Mac, or right-click and choose **Extract All** on Windows. On Linux, use your file manager’s **Extract Here** action. Keep the extracted folder somewhere easy to find.
-
-**2. Install the launcher once.** The launcher is called **uv**. It downloads the right version of Python and the packages the app needs. Open **Terminal** on Mac or Linux, or **PowerShell** on Windows. Copy the line for your computer, paste it, and press **Enter**. [Official uv installation guide](https://docs.astral.sh/uv/getting-started/installation/)
+**1. Install the launcher once.** The launcher is called **uv**. It downloads the right version of Python and the packages the app needs. Open **Terminal** on Mac or Linux, or **PowerShell** on Windows. Copy the line for your computer, paste it, and press **Enter**. [Official uv installation guide](https://docs.astral.sh/uv/getting-started/installation/)
 
 Mac or Linux:
 
@@ -22,13 +20,22 @@ Windows:
 winget install --id=astral-sh.uv -e
 ```
 
-**3. Launch Keypoint Draft.** Open a **new terminal window in the extracted folder** (the one containing `README.md` and `pyproject.toml`). On Mac, right-click the folder in Finder and choose **Services → New Terminal at Folder**. On Windows or Linux, open the folder, right-click an empty area, and choose **Open in Terminal** if available. You can also open a fresh terminal, type `cd ` (include the space), drag the extracted folder into the window, and press **Enter**. Paste this line and press **Enter**:
+**2. Connect your GitHub account once.** Keypoint Draft is private. Ask the person who shared it to invite your GitHub account, then accept the invitation. If you already use Git with this account over HTTPS on this computer, skip to step 3.
+
+Otherwise, install [Git](https://git-scm.com/downloads) and the [GitHub CLI](https://cli.github.com/). Open a new terminal window and run these two commands one at a time. The first opens GitHub in your browser so you can sign in. The second lets Git use that sign-in.
 
 ```sh
-uv run --python 3.12 keypoint-draft
+gh auth login --hostname github.com --git-protocol https --web
+gh auth setup-git
 ```
 
-Wait for the editor to open in your browser. If it doesn’t open automatically, copy the address starting with `http://127.0.0.1` from the terminal into your browser. Keep the terminal open while you work. Next time, repeat just step 3. If you already use Git and uv, you can also [launch directly from GitHub with one command](docs/reference.md#launch-from-git-or-a-local-copy).
+**3. Open Keypoint Draft.** Paste this command into Terminal or PowerShell from any folder. The launcher fetches the app and opens the editor in your browser.
+
+```sh
+uvx --python 3.12 --from "git+https://github.com/gen21kawa/keypoint-draft.git@v0.8.0" keypoint-draft
+```
+
+Keep the terminal open while you work. If the browser doesn’t open automatically, copy the address starting with `http://127.0.0.1` from the terminal into your browser. **Next time, just run the command in step 3.**
 
 ## Try it with one mouse
 
