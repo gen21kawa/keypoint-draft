@@ -263,6 +263,33 @@ class BrowserTests(unittest.TestCase):
         self.assertFalse(self.project()["frames"][0]["annotated"])
         self.assertEqual(self.errors, [])
 
+    def test_review_filters_apply_to_the_filmstrip_and_frame_menu(self):
+        from playwright.sync_api import expect
+
+        self.open_demo()
+        page = self.page
+        frames = self.project()["frames"]
+        tiles = page.locator("#filmstrip button")
+        options = page.locator("#frames option")
+        page.locator("#filter-unreviewed").click()
+        self.wait_for_save(lambda: page.locator("#accept").click())
+        expect(tiles).to_have_count(len(frames) - 1)
+        expect(options).to_have_count(len(frames) - 1)
+        expect(tiles.first).to_have_attribute("aria-current", "true")
+
+        missing = [f for f in frames if f["needs_attention"]]
+        self.assertGreater(len(missing), 0)
+        page.get_by_role("checkbox", name="Missing or invalid points").check()
+        expect(options).to_have_text([f["name"] for f in missing])
+        expect(tiles).to_have_count(len(missing))
+        expect(tiles.first).to_have_accessible_name(f"{missing[0]['name']}, missing or invalid points")
+        tiles.first.click()
+        expect(page.locator("#attention")).to_be_checked()
+        page.locator("#filter-all").click()
+        expect(tiles).to_have_count(len(frames))
+        expect(options).to_have_count(len(frames))
+        self.assertEqual(self.errors, [])
+
     def test_run_all_previews_the_whole_project_and_keeps_manual_placements(self):
         from PIL import Image
         from playwright.sync_api import expect

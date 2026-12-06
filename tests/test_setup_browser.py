@@ -167,8 +167,12 @@ class SetupBrowserTests(unittest.TestCase):
         dlc.write_text("bodyparts: [ear, nose]\nskeleton: [[ear, nose]]\n", encoding="utf-8")
         self.import_file(dlc)
         expect(keypoints).to_have_value("ear\nnose")
+        self.page.get_by_role("textbox", name="Keypoint 1 definition").fill("Center of ear")
+        self.page.get_by_role("button", name="Add keypoint").click()
+        self.page.get_by_role("textbox", name="Keypoint 3 name").fill("tail_tip")
         draft = "ear: Center of ear\nnose\ntail_tip"
-        keypoints.fill(draft)
+        self.page.get_by_role("button", name="Edit as text").click()
+        expect(keypoints).to_have_value(draft)
         invalid = folder / "broken.yaml"
         invalid.write_text("bodyparts: 123\n", encoding="utf-8")
         self.import_file(invalid, valid=False)
@@ -214,11 +218,17 @@ class SetupBrowserTests(unittest.TestCase):
         estimate = page.locator("#estimate-occluded")
         expect(estimate).not_to_be_checked()
         draft = "left_ear: The subject's own left\nright_ear"
+        page.get_by_role("button", name="Edit as text").click()
         page.locator("#keypoints").fill(draft)
+        page.get_by_role("button", name="Card view").click()
+        expect(page.get_by_role("textbox", name="Keypoint 1 name")).to_have_value("left_ear")
+        expect(page.get_by_role("textbox", name="Keypoint 1 definition")).to_have_value("The subject's own left")
         page.locator("#provider").select_option("gemini")
         model = page.locator("#model")
         preset = "gemini-3.8-flash"
         model.select_option(preset)
+        expect(page.locator("#ready-model-text")).to_have_text("Model selected")
+        expect(page.locator("#model-connection-badge")).to_be_hidden()
         page.locator("#effort").select_option("medium")
         estimate.check()
         self.start_annotation()
@@ -233,8 +243,10 @@ class SetupBrowserTests(unittest.TestCase):
         page.locator("#provider").select_option("openrouter")
         model.select_option("__custom__")
         custom = page.locator("#custom-model")
+        expect(page.locator("#ready-model-text")).to_have_text("Select model")
         custom_id = "laboratory/vision-model"
         custom.fill(custom_id)
+        expect(page.locator("#ready-model-text")).to_have_text("Model selected")
         estimate.uncheck()
         self.start_annotation()
         expect(page.locator("#active-model")).to_contain_text(custom_id)

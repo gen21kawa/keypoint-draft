@@ -5,7 +5,8 @@ import {readPromptFile} from './prompt.mjs';
 
 const $ = id => document.getElementById(id);
 const ns = 'http://www.w3.org/2000/svg';
-const palette = ['#52bb94', '#ee976a', '#80a2e2', '#e5c867', '#b99cde', '#70c3d1', '#ed9cbb'];
+const palette = ['#5b9bff', '#f5a524', '#34d399', '#a78bfa', '#f472b6', '#38bdf8', '#fb923c'];
+const CHECK_THRESHOLD = 0.70;
 const confidenceStops = [[68, 1, 84], [59, 82, 139], [33, 145, 140], [94, 201, 98], [253, 231, 37]];
 $('confidence-gradient').style.background = 'linear-gradient(to right, ' +
   confidenceStops.map(channels => `rgb(${channels.join(', ')})`).join(', ') + ')';
@@ -28,6 +29,11 @@ let zoom = 1;
 let viewCenter = null;
 let drag = null;
 let panMode = false;
+let labelMode = 'auto';
+let frameFilter = 'all';
+let shadowsLifted = false;
+let expandedKpIndex = 0;
+let kpTextMode = false;
 let imageReady = false;
 let pollTimer, noticeTimer;
 const picker = $('folder-picker');
@@ -96,7 +102,9 @@ const framePath = id => `/api/frame/${id}?project_id=${encodeURIComponent(projec
 const selection = name => document.querySelector(`input[name="${name}"]:checked`).value;
 function itemList() {
   const frames = project()?.frames || [];
-  return $('attention').checked ? frames.filter(f => f.needs_attention) : frames;
+  if (frameFilter === 'check') return frames.filter(f => f.needs_attention);
+  if (frameFilter === 'unreviewed') return frames.filter(f => !f.reviewed);
+  return frames;
 }
 const frameLabel = f => Number.isInteger(f.source_frame_idx) ? `Frame ${f.source_frame_idx}` : f.name;
 const countText = (n, noun = 'frame') => `${n} ${noun}${n === 1 ? '' : 's'}`;
@@ -136,6 +144,7 @@ async function applyState(newState, startedRun = false) {
     selected = null;
     dirty = false;
     resetCamera();
+    frameFilter = 'all';
     $('attention').checked = false;
     $('api-key').value = '';
     $('export-result').hidden = true;
@@ -143,17 +152,31 @@ async function applyState(newState, startedRun = false) {
   }
   $('setup').classList.toggle('has-project', !!project());
   $('settings').hidden = !project();
+  $('left-settings').hidden = !project();
+  $('setup-footer').hidden = !project();
+  $('folder-summary').hidden = !project();
   if (project()) {
     $('image-dir').value = project().image_dir;
     const video = project().video_source?.path;
-    $('folder-summary').textContent = [countText(project().frames.length), video, 'Project saved in ' + project().project_dir].filter(Boolean).join(' · ');
+    const projBase = project().project_dir.split(/[\\/]/).pop();
+    const summaryEl = $('folder-summary');
+    summaryEl.replaceChildren();
+    const strong = document.createElement('strong');
+    strong.textContent = projBase;
+    summaryEl.append(strong, document.createTextNode(video ? ` · Extracted from ${video}` : ' Saved next to the frame folder'));
+    updateSetupFramesCard();
     const summary = `${countText(project().frames.length)} · ${project().counts.all} annotated · ${project().counts.reviewed} reviewed`;
     $('review-summary').textContent = video ? video.split(/[\\/]/).pop() + ' · ' + summary : summary;
+    const totalFrames = project().frames.length;
+    const fill = $('review-progress-fill');
+    if (fill) fill.style.width = totalFrames ? `${Math.round((project().counts.reviewed / totalFrames) * 100)}%` : '0%';
   } else {
     setView('setup');
   }
   updateCosts();
+  updateSetupReadiness();
   updateFrameOptions();
+  renderFilmstrip();
   updateExport();
   syncActions();
   updateProgress();
@@ -221,6 +244,183 @@ function syncActions() {
   $('pan').disabled = !frame || zoom <= 1;
 }
 
+function parseKeypointDraft(text) {
+  const items = [];
+  for (const raw of text.split('\n')) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    try {
+      const [kp] = parseLandmarks(trimmed);
+      if (kp) { items.push({name: kp.name, definition: kp.definition || ''}); continue; }
+    } catch { /* Fall back to raw line split while user is typing. */ }
+    const sep = trimmed.indexOf(':');
+    if (sep > 0) items.push({name: trimmed.slice(0, sep).trim(), definition: trimmed.slice(sep + 1).trim()});
+    else items.push({name: trimmed, definition: ''});
+  }
+  return items;
+}
+
+function updateSetupFramesCard() {
+  const proj = project();
+  if (!proj) return;
+  const sourcePath = proj.video_source?.path || proj.image_dir || '';
+  const baseName = sourcePath.split(/[\\/]/).filter(Boolean).pop() || 'Project frames';
+  $('setup-folder-name').textContent = baseName;
+  const countLabel = countText(proj.frames.length);
+  $('setup-frame-meta').textContent = countLabel;
+  const thumb = $('setup-thumb');
+  const first = proj.frames[0];
+  if (first) {
+    const url = `/api/image/${first.id}?project_id=${encodeURIComponent(proj.id)}`;
+    if (thumb.dataset.src !== url) {
+      thumb.dataset.src = url;
+      thumb.hidden = true;
+      thumb.onload = () => {
+        if (thumb.dataset.src !== url) return;
+        thumb.hidden = false;
+        if (thumb.naturalWidth && thumb.naturalHeight) {
+          $('setup-frame-meta').textContent = `${countLabel} · ${thumb.naturalWidth} × ${thumb.naturalHeight} px`;
+        }
+      };
+      thumb.onerror = () => { thumb.hidden = true; };
+      thumb.src = url;
+    } else if (thumb.complete && thumb.naturalWidth) {
+      thumb.hidden = false;
+      $('setup-frame-meta').textContent = `${countLabel} · ${thumb.naturalWidth} × ${thumb.naturalHeight} px`;
+    }
+  } else {
+    thumb.hidden = true;
+    thumb.removeAttribute('src');
+    delete thumb.dataset.src;
+  }
+}
+
+function updateSetupReadiness() {
+  const proj = project();
+  if (!proj) return;
+  const frameCount = proj.frames.length;
+  $('ready-frames-text').textContent = countText(frameCount);
+  $('ready-frames').classList.toggle('is-warn', frameCount === 0);
+
+  const provId = $('provider').value || proj.config.provider;
+  const modelId = selectedModelId();
+  const offline = provId === 'mock';
+  $('model-connection-badge').hidden = !offline && !$('api-key').value.trim();
+  $('model-connection-badge').classList.toggle('is-offline', offline);
+  $('model-connection-text').textContent = offline ? 'Offline demo' : 'Key entered';
+  $('ready-model-text').textContent = offline ? 'Offline demo' : (modelId ? 'Model selected' : 'Select model');
+  $('ready-model').classList.toggle('is-warn', !offline && !modelId);
+
+  const kps = parseKeypointDraft($('keypoints').value);
+  $('setup-kp-count').textContent = String(kps.length);
+  $('ready-kps-text').textContent = countText(kps.length, 'keypoint');
+  $('ready-kps').classList.toggle('is-warn', kps.length === 0);
+}
+
+function renderKeypointAccordion() {
+  const container = $('kp-accordion');
+  if (!container) return;
+  const items = parseKeypointDraft($('keypoints').value);
+  if (expandedKpIndex >= items.length) expandedKpIndex = items.length ? 0 : -1;
+
+  const chevronSvg = '<svg class="kp-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.2 6.2L8 10l3.8-3.8"/></svg>';
+
+  const syncFromItems = () => {
+    $('keypoints').value = formatLandmarks(items.filter(item => item.name.trim()));
+    dirty = true;
+    updateSetupReadiness();
+  };
+
+  container.replaceChildren(...items.map((item, i) => {
+    const open = i === expandedKpIndex;
+    const row = document.createElement('div');
+    row.className = 'kp-item' + (open ? ' is-open' : '');
+
+    if (!open) {
+      const summary = document.createElement('button');
+      summary.type = 'button';
+      summary.className = 'kp-summary-btn';
+      summary.setAttribute('aria-expanded', 'false');
+      const num = document.createElement('span');
+      num.className = 'kp-row-num';
+      num.textContent = String(i + 1);
+      const nameEl = document.createElement('span');
+      nameEl.className = 'kp-row-name';
+      nameEl.textContent = item.name || 'unnamed';
+      const preview = document.createElement('span');
+      preview.className = 'kp-row-preview' + (item.definition ? '' : ' is-empty');
+      preview.textContent = item.definition || 'No definition';
+      summary.append(num, nameEl, preview);
+      summary.insertAdjacentHTML('beforeend', chevronSvg);
+      summary.addEventListener('click', () => {
+        expandedKpIndex = i;
+        renderKeypointAccordion();
+      });
+      row.append(summary);
+    } else {
+      const head = document.createElement('div');
+      head.className = 'kp-open-head';
+      const num = document.createElement('span');
+      num.className = 'kp-row-num';
+      num.textContent = String(i + 1);
+      const nameInput = document.createElement('input');
+      nameInput.type = 'text';
+      nameInput.className = 'kp-editor-name';
+      nameInput.value = item.name;
+      nameInput.spellcheck = false;
+      nameInput.placeholder = 'landmark_name';
+      nameInput.setAttribute('aria-label', `Keypoint ${i + 1} name`);
+      nameInput.addEventListener('input', () => {
+        item.name = nameInput.value;
+        syncFromItems();
+      });
+      const collapseBtn = document.createElement('button');
+      collapseBtn.type = 'button';
+      collapseBtn.className = 'icon-button kp-collapse-btn';
+      collapseBtn.setAttribute('aria-expanded', 'true');
+      collapseBtn.setAttribute('aria-label', `Collapse ${item.name || 'keypoint'}`);
+      collapseBtn.insertAdjacentHTML('beforeend', chevronSvg);
+      collapseBtn.addEventListener('click', () => {
+        expandedKpIndex = -1;
+        renderKeypointAccordion();
+      });
+      head.append(num, nameInput, collapseBtn);
+
+      const editor = document.createElement('div');
+      editor.className = 'kp-editor';
+      const defInput = document.createElement('textarea');
+      defInput.className = 'kp-editor-def';
+      defInput.rows = 3;
+      defInput.value = item.definition;
+      defInput.placeholder = 'Optional anatomical definition sent to the model…';
+      defInput.setAttribute('aria-label', `Keypoint ${i + 1} definition`);
+      defInput.addEventListener('input', () => {
+        item.definition = defInput.value.replace(/\r?\n/g, ' ');
+        syncFromItems();
+      });
+
+      const actions = document.createElement('div');
+      actions.className = 'kp-editor-actions';
+      const removeBtn = document.createElement('button');
+      removeBtn.type = 'button';
+      removeBtn.className = 'secondary kp-remove-btn';
+      removeBtn.textContent = 'Remove keypoint';
+      removeBtn.disabled = items.length <= 1;
+      removeBtn.addEventListener('click', () => {
+        items.splice(i, 1);
+        expandedKpIndex = Math.min(i, items.length - 1);
+        syncFromItems();
+        renderKeypointAccordion();
+      });
+      actions.append(removeBtn);
+      editor.append(defInput, actions);
+      row.append(head, editor);
+    }
+    return row;
+  }));
+  updateSetupReadiness();
+}
+
 function fillSettings() {
   const config = project().config;
   formConfigId = project().config_id;
@@ -229,11 +429,13 @@ function fillSettings() {
   $('estimate-occluded').checked = config.estimate_occluded === true;
   $('report-confidence').checked = config.report_confidence === true;
   $('keypoints').value = formatLandmarks(config.keypoints);
+  expandedKpIndex = 0;
   formEdges = config.edges || [];
   $('provider').replaceChildren(...providers.map(p => new Option(p.name, p.id)));
   if (project().demo) $('provider').append(new Option('Offline demo', 'mock'));
   $('provider').value = config.provider;
   configureModel(config.model, config.effort);
+  renderKeypointAccordion();
 }
 
 async function importSkeleton(file) {
@@ -251,6 +453,8 @@ async function importSkeleton(file) {
   formEdges = skeleton.edges;
   dirty = true;
   $('error').hidden = true;
+  expandedKpIndex = 0;
+  renderKeypointAccordion();
   notice(`Imported ${countText(keypoints.length, 'keypoint')} from ${file.name}.`);
 }
 
@@ -359,6 +563,7 @@ async function saveSettings() {
   formConfigId = project().config_id;
   formEdges = project().config.edges || [];
   $('api-key').value = '';
+  updateSetupReadiness();
   dirty = false;
 }
 
@@ -632,6 +837,7 @@ function renderFrame() {
     $('stage').classList.remove('loading');
   }
   updateFrameOptions();
+  renderFilmstrip();
   renderList();
   layoutStage();
   syncActions();
@@ -690,10 +896,131 @@ function orderedNames() {
   return (project()?.config.keypoints || []).map(k => k.name).filter(name => Object.hasOwn(points, name));
 }
 
+function isLowConfidence(point) {
+  if (!project()?.config.report_confidence) return false;
+  const score = modelConfidence(point);
+  return score !== null && score < CHECK_THRESHOLD;
+}
+
+function pointNeedsCheck(point) {
+  if (!frame || !point) return false;
+  if (isLowConfidence(point)) return true;
+  if (!point.valid) return true;
+  return frame.annotated && !hasXY(point) && point.visibility !== 'invisible';
+}
+
+function keypointPrefix(name) {
+  const idx = name.indexOf('_');
+  return idx > 0 ? name.slice(0, idx) : '';
+}
+
+function renderFilmstrip() {
+  const strip = $('filmstrip');
+  if (!strip) return;
+  const frames = project()?.frames || [];
+  const unreviewedCount = frames.filter(f => !f.reviewed).length;
+  const checkCount = frames.filter(f => f.needs_attention).length;
+  $('filter-all-count').textContent = frames.length;
+  $('filter-unreviewed-count').textContent = unreviewedCount;
+  $('filter-check-count').textContent = checkCount;
+
+  $('filter-all').classList.toggle('active', frameFilter === 'all');
+  $('filter-all').setAttribute('aria-pressed', String(frameFilter === 'all'));
+  $('filter-unreviewed').classList.toggle('active', frameFilter === 'unreviewed');
+  $('filter-unreviewed').setAttribute('aria-pressed', String(frameFilter === 'unreviewed'));
+
+  const nodes = itemList().map(item => {
+    const tile = document.createElement('button');
+    tile.type = 'button';
+    tile.className = 'frame-tile' +
+      (item.needs_attention ? ' is-check' : item.reviewed ? ' is-reviewed' : '') +
+      (item.id === frame?.id ? ' is-current' : '');
+    const stateLabel = item.needs_attention ? 'missing or invalid points' : item.reviewed ? 'reviewed' : 'to review';
+    tile.title = `${frameLabel(item)} · ${stateLabel}`;
+    tile.setAttribute('aria-label', `${frameLabel(item)}, ${stateLabel}`);
+    if (item.id === frame?.id) tile.setAttribute('aria-current', 'true');
+    tile.addEventListener('click', () => {
+      if (busy || drag) return;
+      void act(() => selectFrame(item.id));
+    });
+    return tile;
+  });
+  strip.replaceChildren(...nodes);
+  strip.querySelector('.is-current')?.scrollIntoView({block: 'nearest', inline: 'nearest'});
+}
+
+function renderLoupe() {
+  const name = selected;
+  const point = frame && name ? currentPoint(name) : null;
+  $('loupe-name').textContent = name || '—';
+  const loupeSvg = $('loupe-svg');
+  const loupeImage = $('loupe-image');
+  const empty = $('loupe-empty');
+  if (frame && imageReady && hasXY(point)) {
+    if (loupeImage.getAttribute('href') !== frame.image_url) {
+      loupeImage.setAttribute('href', frame.image_url);
+      loupeImage.setAttribute('width', frame.width);
+      loupeImage.setAttribute('height', frame.height);
+    }
+    const span = Math.max(20, Math.min(96, Math.min(frame.width, frame.height) / 3));
+    loupeSvg.setAttribute('viewBox', `${point.x - span / 2} ${point.y - span / 2} ${span} ${span}`);
+    empty.hidden = true;
+    $('loupe-coords').textContent = `x ${Math.round(point.x)} · y ${Math.round(point.y)} px`;
+  } else {
+    empty.hidden = false;
+    $('loupe-coords').textContent = !frame ? 'No frame' : !point ? 'No landmark' :
+      point.visibility === 'invisible' ? 'Marked invisible' : 'Not placed';
+  }
+  const conf = $('loupe-conf');
+  if (frame && point && project()?.config.report_confidence && hasXY(point)) {
+    const score = modelConfidence(point);
+    const low = score !== null && score < CHECK_THRESHOLD;
+    conf.hidden = false;
+    conf.classList.toggle('is-low', low);
+    conf.textContent = score === null ? 'Manual placement · No score' :
+      low ? `Confidence ${score.toFixed(2)}, below ${CHECK_THRESHOLD.toFixed(2)}` : `Confidence ${score.toFixed(2)}`;
+  } else {
+    conf.hidden = true;
+  }
+}
+
 function renderList() {
   const names = imageReady ? orderedNames() : [];
-  $('point-count').textContent = `${names.filter(n => hasXY(frame.points[n])).length} / ${names.length} placed`;
-  $('point-list').replaceChildren(...names.map((name, i) => {
+  const reportConf = !!project()?.config.report_confidence;
+  const placedCount = names.filter(n => hasXY(frame.points[n])).length;
+  $('point-count').textContent = `${placedCount} of ${names.length} placed`;
+  $('threshold-label').hidden = !reportConf;
+  const maxShortcut = Math.min(names.length, 9);
+  $('shortcut-range').textContent = maxShortcut > 1 ? `1 to ${maxShortcut} select a point` : 'Click canvas to place';
+
+  const checkNames = names.filter(n => pointNeedsCheck(currentPoint(n)));
+  const checkBadge = $('check-badge');
+  checkBadge.hidden = !checkNames.length;
+  if (checkNames.length) {
+    $('check-badge-text').textContent = `${checkNames.length} ${checkNames.length === 1 ? 'point' : 'points'} to check`;
+  }
+
+  const prefixCounts = new Map();
+  for (const n of names) {
+    const p = keypointPrefix(n);
+    if (p) prefixCounts.set(p, (prefixCounts.get(p) || 0) + 1);
+  }
+  const useGroups = [...prefixCounts.values()].some(c => c >= 2);
+  let lastGroup = null;
+  const listNodes = [];
+
+  names.forEach((name, i) => {
+    if (useGroups) {
+      const p = keypointPrefix(name);
+      const group = (p && prefixCounts.get(p) >= 2) ? p : (p || name);
+      if (group !== lastGroup) {
+        lastGroup = group;
+        const heading = document.createElement('div');
+        heading.className = 'point-group-label';
+        heading.textContent = group.toUpperCase();
+        listNodes.push(heading);
+      }
+    }
     const point = currentPoint(name);
     const button = document.createElement('button');
     button.type = 'button';
@@ -704,30 +1031,68 @@ function renderList() {
       if (busy || drag) return;
       selected = name;
       renderList(); drawMarkers(); syncActions();
-      Array.from($('point-list').children)[i]?.focus({preventScroll: true});
+      $('point-list').querySelector(`button[data-name="${CSS.escape(name)}"]`)?.focus({preventScroll: true});
     });
+
+    const idx = document.createElement('span');
+    idx.className = 'kp-index';
+    idx.textContent = String(i + 1);
     const dot = document.createElement('i');
     dot.className = 'swatch';
     dot.style.background = pointColor(point, i);
     const title = document.createElement('span');
+    title.className = 'kp-name';
     title.textContent = name;
-    const status = document.createElement('small');
-    status.className = 'point-state';
-    status.textContent = !frame.annotated ? 'Pending' : !point.valid ? 'Invalid' : hasXY(point) ? (point.visibility === 'occluded' ? 'Estimated' : 'Placed') :
+
+    const right = document.createElement('span');
+    right.className = 'point-row-right';
+    const stateWord = !frame.annotated ? 'Pending' : !point.valid ? 'Invalid' : hasXY(point) ? (point.visibility === 'occluded' ? 'Estimated' : 'Placed') :
       point.visibility === 'unknown' ? 'Missing' : point.visibility;
-    if (project().config.report_confidence) {
+
+    if (reportConf) {
       const score = modelConfidence(point);
+      const low = score !== null && score < CHECK_THRESHOLD;
       const detail = score === null ? 'No score' : `Confidence ${score}`;
-      button.setAttribute('aria-label', `${name}, ${status.textContent}, ${detail}`);
+      button.setAttribute('aria-label', `${name}, ${stateWord}, ${detail}`);
+      if (low) {
+        const checkTag = document.createElement('span');
+        checkTag.className = 'kp-check-tag';
+        checkTag.textContent = 'Check';
+        right.append(checkTag);
+      }
+      if (score !== null) {
+        const track = document.createElement('span');
+        track.className = 'conf-bar-track';
+        const fill = document.createElement('i');
+        fill.className = 'conf-bar-fill' + (low ? ' is-low' : '');
+        fill.style.width = `${Math.max(4, Math.round(score * 100))}%`;
+        track.append(fill);
+        right.append(track);
+      }
+      const status = document.createElement('small');
+      status.className = 'point-state is-conf';
+      const word = document.createElement('span');
+      word.className = 'point-state-word';
+      word.textContent = stateWord;
       const value = document.createElement('span');
-      value.className = 'confidence-value';
-      value.textContent = score === null ? 'No score' : String(score);
+      value.className = 'confidence-value' + (low ? ' is-low' : '');
+      value.textContent = score === null ? 'No score' : score.toFixed(2);
       value.title = detail;
-      status.append(value);
+      status.append(word, value);
+      right.append(status);
+    } else {
+      const status = document.createElement('small');
+      status.className = 'point-state';
+      status.textContent = stateWord;
+      right.append(status);
     }
-    button.append(dot, title, status);
-    return button;
-  }));
+
+    button.append(idx, dot, title, right);
+    listNodes.push(button);
+  });
+
+  $('point-list').replaceChildren(...listNodes);
+  renderLoupe();
 }
 
 function imageCenter() {
@@ -777,25 +1142,62 @@ function drawMarkers() {
     const a = currentPoint(source), b = currentPoint(target);
     if (hasXY(a) && hasXY(b)) connections.append(svgEl('line', {x1: a.x, y1: a.y, x2: b.x, y2: b.y}));
   }
+  const reportConf = !!project().config.report_confidence;
   orderedNames().forEach((name, i) => {
     const point = currentPoint(name);
     if (!hasXY(point)) return;
+    const score = reportConf ? modelConfidence(point) : null;
+    const low = reportConf && score !== null && score < CHECK_THRESHOLD;
+    const isSel = name === selected;
     const g = svgEl('g', {'data-name': name, transform: `translate(${point.x} ${point.y}) scale(${1 / scale})`});
-    if (project().config.report_confidence) {
-      const score = modelConfidence(point);
+    if (reportConf) {
       const tooltip = svgEl('title', {});
       tooltip.textContent = name + ' · ' + (score === null ? 'No score' : `Confidence ${score}`);
       g.append(tooltip);
     }
     g.append(svgEl('circle', {r: 12, fill: 'transparent'}));
-    if (name === selected) g.append(svgEl('circle', {r: 7.5, fill: 'none', stroke: 'white', 'stroke-width': 1.5}));
-    g.append(svgEl('circle', {class: 'marker-dot', r: 4.5, fill: pointColor(point, i), stroke: '#172c25', 'stroke-width': 1.6}));
-    if ($('show-names').checked) {
-      const left = (frame.width - point.x) * scale < name.length * 7 + 13 && point.x * scale > name.length * 7;
-      const label = svgEl('text', {x: left ? -8 : 8, y: point.y * scale < 16 ? 15 : -7,
-        'text-anchor': left ? 'end' : 'start', fill: '#fff', stroke: '#1c2a24',
-        'stroke-width': 3, 'paint-order': 'stroke', 'stroke-linejoin': 'round', 'font-size': 12, 'font-weight': 650});
-      label.textContent = name; g.append(label);
+    if (isSel) {
+      g.append(svgEl('circle', {r: 8.5, fill: 'rgba(59, 130, 246, 0.16)', stroke: '#5b9bff', 'stroke-width': 1.5}));
+    } else if (low) {
+      g.append(svgEl('polygon', {
+        points: '0,-7.2 7.2,0 0,7.2 -7.2,0',
+        fill: 'rgba(245, 165, 36, 0.14)', stroke: '#f5a524', 'stroke-width': 1.35
+      }));
+    } else {
+      g.append(svgEl('circle', {r: 5.5, fill: 'none', stroke: 'rgba(241, 245, 249, 0.82)', 'stroke-width': 1.15}));
+    }
+    g.append(svgEl('circle', {
+      class: 'marker-dot', r: isSel || low ? 3.2 : 2.8,
+      fill: pointColor(point, i), stroke: '#060709', 'stroke-width': 1
+    }));
+    const showLabel = labelMode === 'all' || (labelMode === 'auto' && (isSel || low));
+    if (showLabel) {
+      const scoreText = reportConf && score !== null ? score.toFixed(2) : '';
+      const fullLen = name.length + (scoreText ? scoreText.length + 1 : 0);
+      const pillW = Math.max(28, fullLen * 6.4 + 14);
+      const pillH = 19;
+      const left = (frame.width - point.x) * scale < pillW + 16 && point.x * scale > pillW + 12;
+      const pillX = left ? -12 - pillW : 12;
+      const pillY = point.y * scale < 26 ? 7 : -10;
+      g.append(svgEl('rect', {
+        x: pillX, y: pillY, width: pillW, height: pillH, rx: 4.5,
+        fill: 'rgba(11, 13, 17, 0.88)',
+        stroke: low ? 'rgba(245, 165, 36, 0.42)' : isSel ? 'rgba(91, 155, 255, 0.65)' : 'rgba(255, 255, 255, 0.16)',
+        'stroke-width': 1
+      }));
+      const label = svgEl('text', {
+        x: pillX + 7, y: pillY + 12.8,
+        'text-anchor': 'start', fill: '#f1f5f9',
+        'font-size': 10.5, 'font-weight': 580,
+        'font-family': "ui-monospace, 'SF Mono', Menlo, Consolas, monospace"
+      });
+      label.textContent = name;
+      if (scoreText) {
+        const tspan = svgEl('tspan', {dx: 5, fill: low ? '#f5a524' : '#94a3b8', 'font-weight': 600});
+        tspan.textContent = scoreText;
+        label.append(tspan);
+      }
+      g.append(label);
     }
     markers.append(g);
   });
@@ -878,6 +1280,7 @@ function pointerMove(event) {
     valid: true, visibility: frame.points[drag.name].visibility};
   if (firstMove && project().config.report_confidence) renderList();
   drawMarkers();
+  renderLoupe();
 }
 
 function pointerEnd(event, cancel = false) {
@@ -1062,6 +1465,28 @@ picker.addEventListener('cancel', event => { if ($('cancel-folder').disabled) ev
 $('choose-folder').onclick = () => act(chooseFolder);
 $('demo').onclick = () => act(() => openProject(true));
 $('settings').addEventListener('input', event => { if (event.target.type !== 'file') dirty = true; });
+$('left-settings').addEventListener('input', event => { if (event.target.type !== 'file') { dirty = true; updateSetupReadiness(); } });
+$('keypoints').addEventListener('input', () => renderKeypointAccordion());
+$('toggle-kp-text')?.addEventListener('click', () => {
+  kpTextMode = !kpTextMode;
+  $('settings').classList.toggle('text-mode', kpTextMode);
+  $('toggle-kp-text').setAttribute('aria-pressed', String(kpTextMode));
+  $('toggle-kp-text').textContent = kpTextMode ? 'Card view' : 'Edit as text';
+  if (kpTextMode) $('keypoints').focus();
+  else renderKeypointAccordion();
+});
+$('add-kp-btn')?.addEventListener('click', () => {
+  const items = parseKeypointDraft($('keypoints').value);
+  const used = new Set(items.map(item => item.name));
+  let idx = items.length + 1;
+  while (used.has(`point_${idx}`)) idx++;
+  items.push({name: `point_${idx}`, definition: ''});
+  $('keypoints').value = formatLandmarks(items);
+  expandedKpIndex = items.length - 1;
+  dirty = true;
+  renderKeypointAccordion();
+  $('kp-accordion').querySelector('.kp-editor-name')?.focus();
+});
 $('import-prompt').onclick = () => $('prompt-file').click();
 $('prompt-file').onchange = event => {
   const [file] = event.target.files;
@@ -1073,6 +1498,8 @@ $('prompt-file').onchange = event => {
       $('target').value = settings.target;
       $('estimate-occluded').checked = settings.estimate_occluded;
       if (Object.hasOwn(settings, 'report_confidence')) $('report-confidence').checked = settings.report_confidence;
+      expandedKpIndex = 0;
+      renderKeypointAccordion();
     }
     $('prompt').value = settings.prompt;
     dirty = true;
@@ -1087,15 +1514,16 @@ $('skeleton-file').onchange = event => {
   event.target.value = '';
   if (file) void act(() => importSkeleton(file));
 };
-$('provider').onchange = () => { $('api-key').value = ''; configureModel(); void refreshModels(); };
+$('provider').onchange = () => { $('api-key').value = ''; configureModel(); updateSetupReadiness(); void refreshModels(); };
 $('refresh-models').onclick = () => { void refreshModels(true); };
 $('model').onchange = () => {
   customModelChosen = $('model').value === '__custom__';
   showCustomModel();
   updateEfforts($('effort').value);
+  updateSetupReadiness();
   if (!$('custom-model').disabled) $('custom-model').focus();
 };
-$('custom-model').oninput = () => { customModelChosen = true; updateEfforts($('effort').value); };
+$('custom-model').oninput = () => { customModelChosen = true; updateEfforts($('effort').value); updateSetupReadiness(); };
 $('save-settings').onclick = () => act(async () => { await saveSettings(); notice('Settings saved.'); });
 $('settings').onsubmit = e => { e.preventDefault(); void act(startAnnotation); };
 $('run-model').onclick = () => act(runModel);
@@ -1118,9 +1546,60 @@ $('go-export').onclick = () => act(() => go('export'));
 $('frames').onchange = () => act(() => selectFrame(Number($('frames').value)));
 $('prev').onclick = () => act(() => navigate(-1));
 $('next').onclick = () => act(() => navigate(1));
-$('attention').onchange = () => act(() => selectFrame(frame?.id));
-$('show-names').onchange = drawMarkers;
+function setLabelMode(mode) {
+  labelMode = mode;
+  $('show-names').checked = mode !== 'off';
+  for (const btn of document.querySelectorAll('[data-label-mode]')) {
+    const active = btn.dataset.labelMode === mode;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  }
+  drawMarkers();
+}
+
+function setShadowsLifted(on) {
+  shadowsLifted = on;
+  $('lift-shadows')?.setAttribute('aria-pressed', String(on));
+  $('stage').classList.toggle('shadows-lifted', on);
+  $('loupe-svg')?.classList.toggle('shadows-lifted', on);
+}
+
+async function nudgeSelected(dx, dy) {
+  if (!imageReady || !frame || !selected) return;
+  const point = frame.points[selected];
+  if (!hasXY(point)) return;
+  const next = pixelPoint(point.x + dx, point.y + dy, frame.width, frame.height);
+  await edit({points: {[selected]: {...next, visibility: point.visibility}}});
+}
+
+$('attention').onchange = () => {
+  frameFilter = $('attention').checked ? 'check' : 'all';
+  void act(() => selectFrame(frame?.id));
+};
+$('filter-all')?.addEventListener('click', () => {
+  frameFilter = 'all';
+  $('attention').checked = false;
+  void act(() => selectFrame(frame?.id));
+});
+$('filter-unreviewed')?.addEventListener('click', () => {
+  frameFilter = 'unreviewed';
+  $('attention').checked = false;
+  void act(() => selectFrame(frame?.id));
+});
+for (const btn of document.querySelectorAll('[data-label-mode]')) {
+  btn.addEventListener('click', () => setLabelMode(btn.dataset.labelMode));
+}
+$('show-names').onchange = () => setLabelMode($('show-names').checked ? 'all' : 'off');
 $('show-skeleton').onchange = drawMarkers;
+$('lift-shadows')?.addEventListener('click', () => setShadowsLifted(!shadowsLifted));
+$('check-badge')?.addEventListener('click', () => {
+  if (busy || drag || !frame) return;
+  const checks = orderedNames().filter(n => pointNeedsCheck(currentPoint(n)));
+  if (!checks.length) return;
+  const idx = checks.indexOf(selected);
+  selected = checks[(idx + 1) % checks.length];
+  renderList(); drawMarkers(); syncActions();
+});
 $('invisible').onclick = () => act(() => togglePoint(selected));
 for (const surface of [$('stage'), $('point-list')]) {
   let controlClick = false;
@@ -1156,12 +1635,50 @@ $('dismiss-error').onclick = () => { $('error').hidden = true; };
 $('export-form').oninput = () => { $('export-result').hidden = true; updateExport(); };
 $('export-form').onsubmit = e => { e.preventDefault(); void act(exportLabels); };
 document.addEventListener('keydown', e => {
-  if (view !== 'review' || busy || drag || batchDialog.open || e.repeat || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return;
+  if (view !== 'review' || busy || drag || batchDialog.open || e.altKey || e.metaKey || e.ctrlKey) return;
   if (e.target.closest('input, textarea, select, [contenteditable=true]')) return;
+  if (e.shiftKey) {
+    const nudge = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]};
+    if (Object.hasOwn(nudge, e.key)) {
+      e.preventDefault();
+      void act(() => nudgeSelected(...nudge[e.key]));
+    }
+    return;
+  }
+  if (e.repeat) return;
+  if (/^[1-9]$/.test(e.key)) {
+    const names = orderedNames();
+    const target = names[Number(e.key) - 1];
+    if (target) {
+      e.preventDefault();
+      selected = target;
+      renderList(); drawMarkers(); syncActions();
+    }
+    return;
+  }
   const shortcuts = {ArrowLeft: () => navigate(-1), ArrowRight: () => navigate(1), Enter: accept, a: accept,
     Delete: () => removePoint(selected), Backspace: () => removePoint(selected)};
   if (e.key === 'Enter' && e.target.closest('button, a')) return;
   if (Object.hasOwn(shortcuts, e.key)) { e.preventDefault(); void act(shortcuts[e.key]); }
+});
+
+function applyTheme(theme) {
+  const dark = theme !== 'light';
+  document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', dark ? '#0b0d11' : '#f4f5f7');
+  $('theme-toggle')?.setAttribute('aria-pressed', String(dark));
+}
+
+try {
+  const savedTheme = localStorage.getItem('keypoint-draft-theme');
+  if (savedTheme === 'dark' || savedTheme === 'light') applyTheme(savedTheme);
+} catch { /* Ignore storage restrictions. */ }
+
+$('theme-toggle')?.addEventListener('click', () => {
+  const next = document.documentElement.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
+  applyTheme(next);
+  try { localStorage.setItem('keypoint-draft-theme', next); } catch { /* Ignore storage restrictions. */ }
 });
 
 void act(async () => {
