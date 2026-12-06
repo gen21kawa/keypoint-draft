@@ -481,9 +481,14 @@ class Project:
         return {"path": str(path), "count": len(records)}
 
 
+def demo_frames(parent):
+    # v1 stored 256 × 144 sources and their pixel annotations under parent / "frames".
+    return parent / "v2" / "frames"
+
+
 def open_demo(parent):
     assets = Path(__file__).with_name("demo")
-    images = parent / "frames"
+    images = demo_frames(parent)
     images.mkdir(parents=True, exist_ok=True)
     for source in sorted((assets / "frames").glob("*.png")):
         if not (images / source.name).exists():

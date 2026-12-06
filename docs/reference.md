@@ -7,10 +7,12 @@
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/) once. With GitHub read access to this repository and Git HTTPS authentication configured, run the following command on macOS, Windows, or Linux. [uv Git authentication](https://docs.astral.sh/uv/concepts/authentication/git/)
 
 ```sh
-uvx --python 3.12 --from "git+https://github.com/gen21kawa/keypoint-draft.git@v0.9.0" keypoint-draft
+uvx --python 3.12 --from "git+https://github.com/gen21kawa/keypoint-draft.git@v0.9.1" keypoint-draft
 ```
 
 Your default browser opens the editor. The first launch downloads Python and the required libraries. Choose **Try demo** to review four mouse drawings and export labels without an API key. Keep the terminal open while working. Press Ctrl+C there to exit.
+
+**Try demo** opens the high-resolution drawings in a separate project. To revisit edits you made in version 0.9.0 or earlier, paste `~/.keypoint-draft/demo/frames` into **Image folder path** and click **Open folder**. If you set `KEYPOINT_DRAFT_DEMO_DIR`, open the `frames` folder inside that location.
 
 From a source checkout, use `uv run --python 3.12 keypoint-draft`. Add `--no-browser` to print the local URL or `--port 8080` to choose a port.
 

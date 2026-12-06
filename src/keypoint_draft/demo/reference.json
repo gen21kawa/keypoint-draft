@@ -1,27 +1,27 @@
 [
   {
     "image": "mouse-1.png",
-    "width": 256,
-    "height": 144,
+    "width": 2048,
+    "height": 1152,
     "instances": [
       {
         "id": "animal_1",
         "keypoints": {
           "nose": {
-            "x": 46,
-            "y": 72,
+            "x": 371.5,
+            "y": 579.5,
             "valid": true,
             "visibility": "visible"
           },
           "tail_base": {
-            "x": 183,
-            "y": 77,
+            "x": 1467.5,
+            "y": 619.5,
             "valid": true,
             "visibility": "visible"
           },
           "tail_tip": {
-            "x": 233,
-            "y": 91,
+            "x": 1867.5,
+            "y": 731.5,
             "valid": true,
             "visibility": "visible"
           }
@@ -31,27 +31,27 @@
   },
   {
     "image": "mouse-2.png",
-    "width": 256,
-    "height": 144,
+    "width": 2048,
+    "height": 1152,
     "instances": [
       {
         "id": "animal_1",
         "keypoints": {
           "nose": {
-            "x": 46,
-            "y": 72,
+            "x": 371.5,
+            "y": 579.5,
             "valid": true,
             "visibility": "visible"
           },
           "tail_base": {
-            "x": 183,
-            "y": 77,
+            "x": 1467.5,
+            "y": 619.5,
             "valid": true,
             "visibility": "visible"
           },
           "tail_tip": {
-            "x": 233,
-            "y": 103,
+            "x": 1867.5,
+            "y": 827.5,
             "valid": true,
             "visibility": "visible"
           }
@@ -61,27 +61,27 @@
   },
   {
     "image": "mouse-3.png",
-    "width": 256,
-    "height": 144,
+    "width": 2048,
+    "height": 1152,
     "instances": [
       {
         "id": "animal_1",
         "keypoints": {
           "nose": {
-            "x": 209,
-            "y": 72,
+            "x": 1675.5,
+            "y": 579.5,
             "valid": true,
             "visibility": "visible"
           },
           "tail_base": {
-            "x": 72,
-            "y": 77,
+            "x": 579.5,
+            "y": 619.5,
             "valid": true,
             "visibility": "visible"
           },
           "tail_tip": {
-            "x": 22,
-            "y": 91,
+            "x": 179.5,
+            "y": 731.5,
             "valid": true,
             "visibility": "visible"
           }
@@ -91,27 +91,27 @@
   },
   {
     "image": "mouse-4.png",
-    "width": 256,
-    "height": 144,
+    "width": 2048,
+    "height": 1152,
     "instances": [
       {
         "id": "animal_1",
         "keypoints": {
           "nose": {
-            "x": 209,
-            "y": 72,
+            "x": 1675.5,
+            "y": 579.5,
             "valid": true,
             "visibility": "visible"
           },
           "tail_base": {
-            "x": 72,
-            "y": 77,
+            "x": 579.5,
+            "y": 619.5,
             "valid": true,
             "visibility": "visible"
           },
           "tail_tip": {
-            "x": 22,
-            "y": 83,
+            "x": 179.5,
+            "y": 667.5,
             "valid": true,
             "visibility": "visible"
           }

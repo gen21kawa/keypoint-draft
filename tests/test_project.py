@@ -5,6 +5,7 @@ import os
 import tempfile
 import time
 import unittest
+from io import BytesIO
 from threading import Event
 from dataclasses import dataclass
 from pathlib import Path
@@ -87,6 +88,50 @@ class ProjectTest(unittest.TestCase):
         table = pd.read_hdf(next(Path(dlc["path"]).parent.rglob("*.h5")))
         self.assertEqual(table.iloc[0][("keypoint_draft", "nose", "x")], 255)
         self.assertTrue(np.isnan(table.iloc[0][("keypoint_draft", "tail_tip", "y")]))
+
+    def test_new_demo_preserves_and_reopens_legacy_demo_edits(self):
+        legacy_images = self.demo_dir / "frames"
+        legacy_images.mkdir(parents=True)
+        image = legacy_images / "mouse-1.png"
+        Image.new("RGB", (256, 144)).save(image)
+        legacy = self.post("/api/open", {"image_dir": str(legacy_images)})["project"]
+        config = {**legacy["config"], "provider": "mock", "model": "demo",
+                  "keypoints": [{"name": "nose", "definition": ""}]}
+        self.post("/api/settings", {"project_id": legacy["id"], "config": config})
+        frame = self.frame(legacy)
+        saved = self.post(f"/api/frame/{frame['id']}", {
+            "project_id": legacy["id"], "revision": frame["revision"], "reviewed": True,
+            "points": {"nose": {"x": 19, "y": 22, "visibility": "visible"}}})
+
+        current = self.project()
+        self.assertNotEqual(current["image_dir"], legacy["image_dir"])
+        self.assertGreater(self.frame(current)["width"], 256)
+        reopened = self.post("/api/open", {"image_dir": str(legacy_images)})["project"]
+        self.assertTrue(reopened["demo"])
+        restored = self.frame(reopened)
+        self.assertTrue(restored["reviewed"])
+        self.assertEqual((restored["width"], restored["height"]), (256, 144))
+        self.assertEqual(restored["points"], saved["points"])
+        self.assertEqual([f["name"] for f in reopened["frames"]], [image.name])
+        self.assertIsNone(self.run_job(reopened, restored["id"])["job"]["error"])
+        nose = self.frame(reopened)["points"]["nose"]
+        self.assertEqual((nose["x"], nose["y"]), (46, 72))
+
+    def test_demo_model_recovers_original_landmarks_after_downsampling(self):
+        project = self.project()
+        frames = [self.frame(project, item["id"]) for item in project["frames"]]
+        self.assertGreater(frames[0]["width"], 1024)
+        project = self.post("/api/settings", {
+            "project_id": project["id"], "config": {**project["config"], "report_confidence": True}})["project"]
+        for frame in frames:
+            with self.subTest(frame=frame["name"]):
+                self.assertIsNone(self.run_job(project, frame["id"])["job"]["error"])
+                predicted = self.frame(project, frame["id"])["points"]
+                for name, point in frame["points"].items():
+                    if point["x"] is not None:
+                        self.assertAlmostEqual(predicted[name]["x"], point["x"])
+                        self.assertAlmostEqual(predicted[name]["y"], point["y"])
+                    self.assertGreater(predicted[name]["confidence"], 0)
 
     def test_run_model_updates_only_the_selected_frame_and_reuses_predictions(self):
         images = self.parent / "images"
@@ -187,7 +232,9 @@ class ProjectTest(unittest.TestCase):
 
         reopened = self.post("/api/open", {"image_dir": project["image_dir"]})["project"]
         saved = self.frame(reopened, frame["id"])
-        expected = [(51, 32), manual["tail_base"], manual["tail_tip"]]
+        with Image.open(BytesIO(infer.call_args.kwargs["image_bytes"])) as sent:
+            nose = (51.5 * frame["width"] / sent.width - 0.5, 32.5 * frame["height"] / sent.height - 0.5)
+        expected = [nose, manual["tail_base"], manual["tail_tip"]]
         self.assertEqual([(saved["points"][name]["x"], saved["points"][name]["y"]) for name in manual], expected)
         self.post(f"/api/frame/{frame['id']}", {
             "project_id": reopened["id"], "revision": saved["revision"], "reviewed": True})

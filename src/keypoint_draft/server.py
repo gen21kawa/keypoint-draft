@@ -17,7 +17,7 @@ from .annotate import Annotator
 from .catalog import ModelCatalog
 from .folders import list_folders
 from .native_folder import NativePickerUnavailable, choose_native_folder, choose_native_video
-from .project import Conflict, Project, open_demo, signature
+from .project import Conflict, Project, demo_frames, open_demo, signature
 from .providers import provider_catalog
 from .skeleton import max_skeleton_bytes, parse_skeleton
 from .video import extract_video, inspect_video, preview_frame, sample_indices
@@ -228,14 +228,12 @@ def create_app(*, demo_dir=None):
         with lock:
             idle()
             check_previous(data)
-            if request.path == "/api/demo":
+            path = data.get("image_dir")
+            folder = Path(path).expanduser().resolve() if isinstance(path, str) else None
+            if request.path == "/api/demo" or folder == demo_frames(demo_home).resolve():
                 project = open_demo(demo_home)
             else:
-                path = data.get("image_dir")
-                if isinstance(path, str) and Path(path).expanduser().resolve() == (demo_home / "frames").resolve():
-                    project = open_demo(demo_home)
-                else:
-                    project = Project(path)
+                project = Project(path, demo=folder == (demo_home / "frames").resolve())
             job.update(idle_job)
             return jsonify(state())
 

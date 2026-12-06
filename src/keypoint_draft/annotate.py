@@ -101,13 +101,22 @@ def fixture(image_id, instance_id, names, transform, *, report_confidence=False)
 
 def demo_prediction(image_id, instance_id, definitions, transform, *, report_confidence=False):
     """Replay landmark coordinates on the four bundled illustrations."""
+    original_size = transform["original_size"]
     reference = Path(__file__).parent / "demo" / "reference.json"
-    if reference.is_file() and transform["crop"] == [0, 0, *transform["sent_size"]]:
+    if reference.is_file() and transform["crop"] == [0, 0, *original_size]:
         for frame in read_json(reference):
-            if frame["image"] != Path(image_id).name or transform["sent_size"] != [frame["width"], frame["height"]]:
+            reference_size = [frame["width"], frame["height"]]
+            if frame["image"] != Path(image_id).name or original_size not in (reference_size, [256, 144]):
                 continue
             points = frame["instances"][0]["keypoints"]
             if all(name in points for name in definitions) and transform["coordinates"] == "pixels":
+                # The legacy 256 × 144 drawings have the same pixel-center geometry.
+                # Replay the reference in the coordinates of the raster the model sees.
+                if transform["sent_size"] != reference_size:
+                    for point in points.values():
+                        for axis, sent, reference_length in zip(("x", "y"), transform["sent_size"], reference_size):
+                            if point[axis] is not None:
+                                point[axis] = (point[axis] + 0.5) * sent / reference_length - 0.5
                 body = {"image": image_id, "instance_id": instance_id,
                         "keypoints": {name: points[name] for name in definitions}}
                 if report_confidence:

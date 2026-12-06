@@ -2,7 +2,7 @@
 
 Label landmarks such as a mouse’s nose, ears, or paws in photos and video frames. An AI model can place the first set of points. You can drag them into position, then open the labels in SLEAP or DeepLabCut for training.
 
-**New here? Start with the mouse demo.** It comes with four labeled drawings you can edit for free. You only need an AI provider account when you want a model to label your own images.
+**New here? Start with the mouse demo.** It comes with four labeled mouse drawings at 2048 × 1152 pixels. You can zoom in and edit them for free. You only need an AI provider account when you want a model to label your own images.
 
 ## Open the app for the first time
 
@@ -32,7 +32,7 @@ gh auth setup-git
 **3. Open Keypoint Draft.** For the demo or manual labeling, go straight to the command below. To use a model, you can paste your provider’s API key into the editor later. If you prefer to set the key in your terminal, follow [Set an API key before launch](#set-an-api-key-before-launch) first. From any folder, run:
 
 ```sh
-uvx --python 3.12 --from "git+https://github.com/gen21kawa/keypoint-draft.git@v0.9.0" keypoint-draft
+uvx --python 3.12 --from "git+https://github.com/gen21kawa/keypoint-draft.git@v0.9.1" keypoint-draft
 ```
 
 If an older version is running, press **Ctrl+C** in its terminal, then run the command above. Keep the terminal open while you work. If the browser doesn’t open automatically, copy the address starting with `http://127.0.0.1` from the terminal into your browser. Use the same launch command next time.

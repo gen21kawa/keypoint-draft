@@ -205,7 +205,7 @@ class BrowserTests(unittest.TestCase):
         from playwright.sync_api import expect
 
         # Extra images start blank in the offline demo, exactly like a new user folder.
-        images = self.demo_dir / "frames"
+        images = self.demo_dir / "v2" / "frames"
         images.mkdir(parents=True)
         for name in ("a.png", "b.png"):
             Image.new("RGB", (80, 60)).save(images / name)
@@ -294,7 +294,7 @@ class BrowserTests(unittest.TestCase):
         from PIL import Image
         from playwright.sync_api import expect
 
-        images = self.demo_dir / "frames"
+        images = self.demo_dir / "v2" / "frames"
         images.mkdir(parents=True)
         for name in ("a.png", "b.png"):
             Image.new("RGB", (80, 60)).save(images / name)
@@ -416,7 +416,7 @@ class BrowserTests(unittest.TestCase):
             self.assertAlmostEqual(x, client[0], delta=1.5)
             self.assertAlmostEqual(y, client[1], delta=1.5)
 
-        spot = (185, 39)
+        spot = (original["width"] * 0.72, original["height"] * 0.25)
         cursor = self.screen_point(*spot)
         width = stage.bounding_box()["width"]
         page.mouse.move(*cursor)
@@ -444,10 +444,11 @@ class BrowserTests(unittest.TestCase):
         assert_at(pixel, client)
         page.locator("#zoom-out").click()
         assert_at(pixel, client)
-        self.wait_for_save(lambda: page.mouse.click(*self.screen_point(60, 60)))
+        target = (nose["x"] + original["width"] * 0.04, nose["y"] - original["height"] * 0.10)
+        self.wait_for_save(lambda: page.mouse.click(*self.screen_point(*target)))
         placed = self.frame()["points"]["nose"]
-        self.assertAlmostEqual(placed["x"], 60, delta=0.5)
-        self.assertAlmostEqual(placed["y"], 60, delta=0.5)
+        self.assertAlmostEqual(placed["x"], target[0], delta=0.5)
+        self.assertAlmostEqual(placed["y"], target[1], delta=0.5)
         self.assertEqual(self.frame()["points"]["tail_base"], original["points"]["tail_base"])
         self.assertEqual(self.errors, [])
 
@@ -460,7 +461,9 @@ class BrowserTests(unittest.TestCase):
         frame = self.frame()
         stage = page.locator("#stage")
         initial = stage.bounding_box()
-        begin, end = self.screen_point(145, 25), self.screen_point(190, 65)
+        width, height = frame["width"], frame["height"]
+        begin = self.screen_point(width * 0.55, height * 0.2)
+        end = self.screen_point(width * 0.75, height * 0.4)
         page.keyboard.down("Alt")
         try:
             page.mouse.move(*begin)
@@ -470,7 +473,7 @@ class BrowserTests(unittest.TestCase):
             enlarged = stage.bounding_box()
             self.assertGreater(enlarged["width"], initial["width"] * 2)
             viewport = page.locator("#viewport").bounding_box()
-            center = self.screen_point(167.5, 45)
+            center = self.screen_point(width * 0.65, height * 0.3)
             for i, (axis, size) in enumerate([("x", "width"), ("y", "height")]):
                 self.assertAlmostEqual(center[i], viewport[axis] + viewport[size] / 2, delta=3)
             page.mouse.dblclick(*center)
