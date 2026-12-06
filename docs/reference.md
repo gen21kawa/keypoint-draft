@@ -7,7 +7,7 @@
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/) once. With GitHub read access to this repository and Git HTTPS authentication configured, run the following command on macOS, Windows, or Linux. [uv Git authentication](https://docs.astral.sh/uv/concepts/authentication/git/)
 
 ```sh
-uvx --python 3.12 --from "git+https://github.com/gen21kawa/keypoint-draft.git@v0.8.0" keypoint-draft
+uvx --python 3.12 --from "git+https://github.com/gen21kawa/keypoint-draft.git@v0.9.0" keypoint-draft
 ```
 
 Your default browser opens the editor. The first launch downloads Python and the required libraries. Choose **Try demo** to review four mouse drawings and export labels without an API key. Keep the terminal open while working. Press Ctrl+C there to exit.
@@ -42,7 +42,7 @@ The menu uses the provider's account listing where available. OpenAI and Gemini 
 
 | To | In the annotation editor |
 | --- | --- |
-| Show or hide connections | Toggle **Show skeleton** below the image. It applies across frames. Saved skeletons and exports keep all connections. |
+| Show or hide connections | Toggle **Skeleton** in the image toolbar. It applies across frames. Saved skeletons and exports keep all connections. |
 | Zoom at a spot | Move the pointer over it and scroll up or down. For a placed landmark, select it and use **+** or **−**. |
 | Zoom to a region | Hold **Alt** (**Option** on Mac) and drag a box over the image. Alt/Option-double-click to zoom out one step. **Fit** brings the entire image back into view. |
 | Pan while zoomed | Drag the image background. Turn on **Pan** to drag from anywhere, including over a landmark. |
@@ -53,7 +53,7 @@ The wheel, pan, region zoom, and right-click visibility gestures follow the [SLE
 
 ## Reuse an annotation setup
 
-Download the example beside **Setup → Annotation prompt**. Edit the target, instructions, ordered keypoint names and definitions, and `estimate_occluded`. Set `report_confidence` to `true` to request scores. Templates that omit this field keep the checkbox’s current setting. Keep `"keypoint_draft_template": 1` so Keypoint Draft recognizes the file as a complete template. Choose **Load prompt file…**, then **Start annotation** to use the settings. [Example template](../src/keypoint_draft/static/prompt-template.json)
+Download the example beside **Setup → Annotation prompt**. Edit the target, instructions, ordered keypoint names and definitions, and `estimate_occluded`. Set `report_confidence` to `true` to request scores. Templates that omit this field keep the checkbox’s current setting. Keep `"keypoint_draft_template": 1` so Keypoint Draft recognizes the file as a complete template. Choose **Load from file…**, then **Start annotation** to use the settings. [Example template](../src/keypoint_draft/static/prompt-template.json)
 
 Use the prompt for camera orientation, subject identification, and anatomical cues. List each landmark in `keypoints` so the model has a named entry to return. The editor supplies the frame ID, image dimensions, coordinate system, visibility rules, and response format on every run.
 

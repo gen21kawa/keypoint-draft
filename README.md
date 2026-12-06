@@ -32,10 +32,10 @@ gh auth setup-git
 **3. Open Keypoint Draft.** For the demo or manual labeling, go straight to the command below. To use a model, you can paste your provider’s API key into the editor later. If you prefer to set the key in your terminal, follow [Set an API key before launch](#set-an-api-key-before-launch) first. From any folder, run:
 
 ```sh
-uvx --python 3.12 --from "git+https://github.com/gen21kawa/keypoint-draft.git@v0.8.0" keypoint-draft
+uvx --python 3.12 --from "git+https://github.com/gen21kawa/keypoint-draft.git@v0.9.0" keypoint-draft
 ```
 
-Keep the terminal open while you work. If the browser doesn’t open automatically, copy the address starting with `http://127.0.0.1` from the terminal into your browser. Use the same launch command next time.
+If an older version is running, press **Ctrl+C** in its terminal, then run the command above. Keep the terminal open while you work. If the browser doesn’t open automatically, copy the address starting with `http://127.0.0.1` from the terminal into your browser. Use the same launch command next time.
 
 ### Set an API key before launch
 
@@ -65,7 +65,7 @@ printf 'Paste your API key and press Enter: '; IFS= read -rs GEMINI_API_KEY && e
 $env:GEMINI_API_KEY = [System.Net.NetworkCredential]::new('', (Read-Host 'Paste your API key and press Enter' -AsSecureString)).Password
 ```
 
-Run the **step 3 launch command in that same terminal window**. In **Setup → Model connection**, select the matching provider, leave **API key** blank, and click **Refresh models**. The setting lasts until you close that terminal.
+Run the **step 3 launch command in that same terminal window**. In **Setup → Model**, select the matching provider, leave **API key** blank, and click **Refresh models**. The setting lasts until you close that terminal.
 
 **Already had the editor open?** Launch it from the terminal where you set the key and use the browser tab it opens. An earlier editor session keeps its original settings. [Check whether your terminal has the key](docs/reference.md#check-an-api-key-environment-variable).
 
@@ -84,7 +84,7 @@ Run the **step 3 launch command in that same terminal window**. In **Setup → M
 
 **Choose what to label.** In **Setup**, click **Open folder** for a folder of photos. For a recording, click **Open video… → Browse…** and select the file. Choose **Evenly spaced** and enter a small number such as `5` to try frames from across the recording. Click **Extract frames**. You can also pick exact frame numbers (starting at 0), visually diverse frames, or every frame. Video selection happens on your computer.
 
-**Describe the landmarks.** Choose one subject per image. Under **Annotation prompt**, write what you would tell another person doing the labeling. For example, “Label the white mouse. Use the mouse’s own left and right.” In **Keypoints**, enter one name per line. Add a short definition if the location needs explaining:
+**Describe the landmarks.** Choose one subject per image. Under **Annotation prompt**, write what you would tell another person doing the labeling. For example, “Label the white mouse. Use the mouse’s own left and right.” Under **Keypoints**, use **+ Add keypoint** to add a name and an optional definition, or choose **Edit as text** to paste a list like this.
 
 ```text
 nose: tip of the snout
@@ -92,9 +92,9 @@ left_ear: center of the mouse’s left ear base
 right_ear: center of the mouse’s right ear base
 ```
 
-If your lab gave you instructions in a text file or a Keypoint Draft JSON template, click **Load prompt file…**. If you already have a SLEAP skeleton or DeepLabCut project, use **Import skeleton…** to load landmark names and connections.
+If your lab gave you instructions in a text file or a Keypoint Draft JSON template, click **Load from file…**. If you already have a SLEAP skeleton or DeepLabCut project, use **Import skeleton…** to load landmark names and connections.
 
-**Try the model on one image.** Under **Model connection**, choose OpenAI, Gemini, Claude, or OpenRouter. Paste your provider’s API key into **API key**. This is the private code that gives the app access to your provider account. For Gemini, you can get one from [Google AI Studio](https://aistudio.google.com/api-keys). Click **Refresh models**, choose a **Vision model**, and leave **Reasoning effort** at the provider default if you’re unsure. The app keeps the pasted key for this session.
+**Try the model on one image.** Under **Model**, choose OpenAI, Gemini, Claude, or OpenRouter. Paste your provider’s API key into **API key**. This is the private code that gives the app access to your provider account. For Gemini, you can get one from [Google AI Studio](https://aistudio.google.com/api-keys). Click **Refresh models**, choose a **Vision model**, and leave **Reasoning effort** at the provider default if you’re unsure. The app keeps the pasted key for this session.
 
 Click **Start annotation** to open the editor. You can label by hand immediately. Click **Run model** when you want the provider to label the displayed frame. Review the result before running more. The editor shows the latest cost and project total when pricing is available. Running the model again on a frame can replace hand-placed points with its predictions.
 
@@ -105,8 +105,9 @@ Click **Start annotation** to open the editor. You can label by hand immediately
 | What you want to do | How to do it |
 | --- | --- |
 | Zoom in on a feature | Point at it and scroll. Drag the background to pan. Click **Fit** to see the whole image again. |
+| Fine-tune a point | Select a point to see a magnified view. Hold **Shift** and press an arrow key to move it one pixel. |
 | Remove or restore one point | Right-click the point, or select its name and press **Delete**. Choose **Restore point** to bring back its previous position. |
-| Show or hide connecting lines | Toggle **Show skeleton** below the image when your project has connections. |
+| Show or hide connecting lines | Toggle **Skeleton** in the image toolbar when your project has connections. |
 | Find uncertain placements | Enable **Report confidence** in Setup before a model run. Purple indicates a low model score and yellow a high one. The list shows each score. Hand-edited positions appear gray. |
 | Handle hidden landmarks | Leave **Estimate occluded keypoints** off to keep hidden points empty. Turn it on to allow estimates from visible anatomy. |
 | Mark a frame as reviewed | Press **A** or click **Accept & next**. |
