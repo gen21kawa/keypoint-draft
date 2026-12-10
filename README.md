@@ -2,9 +2,15 @@
 
 Label landmarks such as a mouse’s nose, ears, or paws in photos and video frames. An AI model can place the first set of points. You can drag them into position, then open the labels in SLEAP or DeepLabCut for training.
 
-**New here? Start with the mouse demo.** It comes with four labeled mouse drawings at 2048 × 1152 pixels. You can zoom in and edit them for free. You only need an AI provider account when you want a model to label your own images.
+## 🎬 Watch the walkthrough
 
-## Open the app for the first time
+Watch the model place a missing tail tip, then see how to correct a nose point and export the reviewed frames to SLEAP and DeepLabCut. **1 minute 27 seconds, with captions.**
+
+https://github.com/user-attachments/assets/4b2d0850-29eb-45a0-86d5-9dc5edc09c3d
+
+📄 **Preprint** · Genji Kawakita, [Vision-language models as zero-shot annotators for animal pose estimation](https://arxiv.org/abs/2612.13460v1).
+
+## 🚀 Open the app for the first time
 
 **1. Install the launcher once.** The launcher is called **uv**. It sets up Python 3.12 and the app’s libraries in a separate environment for you. You can skip installing Python, creating a Conda environment, or setting up a GPU. Open **Terminal** on Mac or Linux, or **PowerShell** on Windows. Copy the line for your computer, paste it, and press **Enter**. [Official uv installation guide](https://docs.astral.sh/uv/getting-started/installation/)
 
@@ -20,14 +26,13 @@ Windows:
 winget install --id=astral-sh.uv -e
 ```
 
-**2. Connect your GitHub account once.** Keypoint Draft is private. Ask the person who shared it to invite your GitHub account, then accept the invitation. If you already use Git with this account over HTTPS on this computer, skip to step 3.
-
-Otherwise, install [Git](https://git-scm.com/downloads) and the [GitHub CLI](https://cli.github.com/). Open a new terminal window and run these two commands one at a time. The first opens GitHub in your browser so you can sign in. The second lets Git use that sign-in.
+**2. Check that Git is installed.** The launcher uses Git to download Keypoint Draft. Run this command in your terminal.
 
 ```sh
-gh auth login --hostname github.com --git-protocol https --web
-gh auth setup-git
+git --version
 ```
+
+If you see a version number, continue to step 3. If the command is missing, install Git and open a new terminal window. [Download Git](https://git-scm.com/downloads)
 
 **3. Open Keypoint Draft.** For the demo or manual labeling, go straight to the command below. To use a model, you can paste your provider’s API key into the editor later. If you prefer to set the key in your terminal, follow [Set an API key before launch](#set-an-api-key-before-launch) first. From any folder, run:
 
@@ -71,7 +76,9 @@ Run the **step 3 launch command in that same terminal window**. In **Setup → M
 
 </details>
 
-## Try it with one mouse
+## 🐭 Try it with one mouse
+
+The offline demo comes with four labeled mouse drawings at 2048 × 1152 pixels. You can zoom in and edit them for free. You only need an AI provider account when you want a model to label your own images.
 
 1. Click **Try demo**. You’ll see a mouse with points on its nose and tail.
 2. Drag the nose marker a little. Your edit saves automatically. To practice placing a missing point, select its name in the **Keypoints** list, then click its location on the image.
@@ -80,7 +87,7 @@ Run the **step 3 launch command in that same terminal window**. In **Setup → M
 
 ![Mouse demo in the annotation editor, with editable landmarks on the image and their names in the panel on the right](docs/review.png)
 
-## Label your own images or video
+## 📍 Label your own images or video
 
 **Choose what to label.** In **Setup**, click **Open folder** for a folder of photos. For a recording, click **Open video… → Browse…** and select the file. Choose **Evenly spaced** and enter a small number such as `5` to try frames from across the recording. Click **Extract frames**. You can also pick exact frame numbers (starting at 0), visually diverse frames, or every frame. Video selection happens on your computer.
 
@@ -100,7 +107,7 @@ Click **Start annotation** to open the editor. You can label by hand immediately
 
 **Run more when you’re ready.** Click **Run all…** to see how many images the batch will process and the maximum number of API requests. Confirm to start. This covers the folder or the frames you extracted from the video. A batch preserves manual corrections and saves each finished frame. If the connection drops, use **Run all…** again with the same settings to continue from the remaining frames.
 
-## Review, save, and export
+## 💾 Review, save, and export
 
 | What you want to do | How to do it |
 | --- | --- |

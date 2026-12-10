@@ -4,7 +4,7 @@
 
 ## Launch from Git or a local copy
 
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/) once. With GitHub read access to this repository and Git HTTPS authentication configured, run the following command on macOS, Windows, or Linux. [uv Git authentication](https://docs.astral.sh/uv/concepts/authentication/git/)
+Install uv and Git once, then run the following command on macOS, Windows, or Linux. [Install uv](https://docs.astral.sh/uv/getting-started/installation/) · [Install Git](https://git-scm.com/downloads)
 
 ```sh
 uvx --python 3.12 --from "git+https://github.com/gen21kawa/keypoint-draft.git@v0.9.1" keypoint-draft
