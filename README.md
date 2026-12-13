@@ -8,7 +8,7 @@ Watch the model place a missing tail tip, then see how to correct a nose point a
 
 https://github.com/user-attachments/assets/4b2d0850-29eb-45a0-86d5-9dc5edc09c3d
 
-📄 **Preprint** · Genji Kawakita, [Vision-language models as zero-shot annotators for animal pose estimation](https://arxiv.org/abs/2612.13460v1).
+📄 **Preprint** · Genji Kawakita, [Vision-language models as zero-shot annotators for animal pose estimation](https://arxiv.org/abs/2612.13460).
 
 ## 🚀 Open the app for the first time
 
